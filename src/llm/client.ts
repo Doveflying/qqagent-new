@@ -265,6 +265,9 @@ function extractDelta(
   );
   const finish = String(choice?.['finish_reason'] ?? '');
   const usageRaw = json['usage'] as Record<string, unknown> | undefined;
+  // DeepSeek / 部分 OpenAI 兼容服务会回传缓存命中数：命中部分的输入按 1/10 计价。
+  // 只做观测，不进账本，用来判断"人设 prefix 缓存到底有没有生效"。
+  const cacheHit = (usageRaw?.['prompt_cache_hit_tokens'] ?? usageRaw?.['cache_read_input_tokens']) as number | undefined;
   const usage: LlmUsage | undefined = usageRaw
     ? {
         promptTokens: (usageRaw['prompt_tokens'] as number) ?? 0,
@@ -272,6 +275,7 @@ function extractDelta(
         totalTokens:
           (usageRaw['total_tokens'] as number) ??
           ((usageRaw['prompt_tokens'] as number) ?? 0) + ((usageRaw['completion_tokens'] as number) ?? 0),
+        ...(typeof cacheHit === 'number' ? { cacheHitTokens: cacheHit } : {}),
       }
     : undefined;
   return { text, usage, finish, reasoning };

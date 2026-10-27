@@ -1,13 +1,15 @@
-// 歌声/语音转换：Seed-VC v2 零样本音色转换
+// 歌声/语音转换：Seed-VC 零样本音色转换
 //
 //   node scripts/svc-convert.mjs --source refs/source.wav
-//   node scripts/svc-convert.mjs --source refs/song.wav --send 2731758714
+//   node scripts/svc-convert.mjs --singing --source refs/song.wav --send 2731758714
 //
 // --source  要被转换的人声（歌曲人声轨、或任意说话音频）
 // --target  参考音色，默认 refs/voice.wav（10-30 秒她的声音）
 // --send    转完通过 OneBot 发语音：填 QQ 号（私聊）或 group:群号
+// --singing 走歌声模式：44kHz + f0 条件，保住旋律（说话转换用不上）
+// --steps   扩散步数，唱歌建议 30~50
 //
-// 首次运行会下载约 1.6 GB 模型到 .svc-tmp/hf（国内走 hf-mirror）。
+// 模型用 node scripts/svc-fetch-models.mjs 补齐，总计约 2.4 GB。
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -33,6 +35,7 @@ const targetArg = arg('target', path.join(REPO, 'refs', 'voice.wav'));
 const target = path.resolve(targetArg);
 const sendTo = arg('send');
 const steps = arg('steps', '30');
+const singing = process.argv.includes('--singing');
 
 if (!source) fail('用法：--source refs/bai.wav [--target refs/voice.wav] [--send 2731758714|group:123]');
 if (!fs.existsSync(source)) fail(`源音频不存在：${source}`);
@@ -45,24 +48,25 @@ fs.mkdirSync(outDir, { recursive: true });
 
 log(`源：${path.relative(REPO, source)}`);
 log(`参考：${path.relative(REPO, target)}`);
-log('开始转换（首次会下载模型，可能几分钟）…');
+log(`${singing ? '歌声模式（44kHz + f0 条件，保住旋律）' : '语音模式（v2，只换音色）'}，开始转换…`);
 
 const env = {
   ...process.env,
   HF_ENDPOINT: process.env.HF_ENDPOINT || 'https://hf-mirror.com',
   HF_HOME: process.env.HF_HOME || path.join(REPO, '.svc-tmp', 'hf'),
+  // 权重已经在 checkpoints/_dl 里，禁止联网校验，否则会卡在 429/超时
+  HF_HUB_OFFLINE: '1',
   PYTHONIOENCODING: 'utf-8',
+  PYTHONUTF8: '1',
 };
 
 const t0 = Date.now();
-const r = spawnSync(VENV_PY, [
-  'inference_v2.py',
-  '--source', source,
-  '--target', target,
-  '--output', outDir,
-  '--diffusion-steps', steps,
-  '--convert-style', 'True',
-], { cwd: SEEDVC, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+const argv = singing
+  ? ['inference.py', '--source', source, '--target', target, '--output', outDir,
+     '--f0-condition', 'True', '--diffusion-steps', steps]
+  : ['inference_v2.py', '--source', source, '--target', target, '--output', outDir,
+     '--diffusion-steps', steps, '--convert-style', 'True'];
+const r = spawnSync(VENV_PY, argv, { cwd: SEEDVC, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 
 if (r.error) fail(`调用失败：${r.error.message}`);
 const tail = (r.stdout || '').trim().split('\n').slice(-4).join('\n');

@@ -31,6 +31,15 @@ export interface ExtractedFact {
 
 const VALID_TYPES: FactType[] = ['identity', 'preference', 'skill', 'goal', 'relation', 'event', 'other'];
 
+/**
+ * 抽取时额外带入多少条「已经抽过的」前文。
+ *
+ * 游标把已处理的消息挡在候选之外，导致模型每次只看到刚冒出来的那一句。
+ * 一句「好累啊」脱离语境什么都抽不出来，配上前面「今天开会到八点」才成立。
+ * 6 条足够覆盖一次连续对话的上下文，又不至于把 prompt 撑大。
+ */
+const FACT_CONTEXT_TURNS = 6;
+
 export const FACT_SYSTEM_PROMPT = `你是一个信息抽取器。从用户说的话里，抽取关于【这个用户本人】的、值得长期记住的稳定信息。
 
 只输出 JSON 数组，不要任何其他文字或代码块标记：
@@ -83,6 +92,46 @@ export class FactExtractor {
   }
 
   /**
+   * 取一条消息里「用户自己说的话」。
+   *
+   * 转发内容和卡片/网页正文不算本人自述 —— 从里面抽出来的"我喜欢苹果"
+   * 其实是文章作者说的。所以带 forward/card/link 段的消息只保留纯文本段。
+   */
+  private messageText(row: MessageRow): string {
+    let content = row.content;
+    try {
+      const segments = JSON.parse(row.raw_segments ?? '[]');
+      if (Array.isArray(segments) && (hasForwardContent(segments) || hasExternalReferences(segments))) {
+        content = segmentsToText(segments.filter((s) => s.type === 'text'));
+      }
+    } catch { /* 老消息没有原始段，沿用原 content */ }
+    return content;
+  }
+
+  /**
+   * 取游标之前的若干条用户发言，作为「只看不抽」的语境。
+   * 按 id 倒序取最近 limit 条，再翻回正序，保证喂给模型的顺序是时间顺序。
+   */
+  private recentContext(
+    conversationId: string,
+    scope: string,
+    userId: number,
+    floor: number,
+    limit: number,
+  ): MessageRow[] {
+    if (limit <= 0 || floor <= 0) return [];
+    const rows = this.store.db
+      .prepare("SELECT * FROM messages WHERE user_id=? AND conversation_id=? AND scope=? AND role='user' AND id<=? ORDER BY id DESC LIMIT ?")
+      .all(userId, conversationId, scope, floor, limit) as unknown as MessageRow[];
+    // 前文同样要过滤卡片/网页正文，否则等于把"文章作者喜欢苹果"
+    // 当成本人的语境喂进去（有测试专门守这条）。
+    return rows
+      .map((r) => ({ ...r, content: this.messageText(r) }))
+      .filter((r) => r.content.trim().length > 0)
+      .reverse();
+  }
+
+  /**
    * 从一批消息中抽取事实并入库
    * @returns 新增的事实条数
    */
@@ -101,11 +150,11 @@ export class FactExtractor {
     if (!conversationId) return 0;
     const cursor = this.store.db.prepare('SELECT last_id FROM fact_cursors WHERE user_id=? AND conversation_id=?').get(userId,conversationId) as { last_id: number } | undefined;
     const cutoff = Math.max(...messages.map(m => m.id));
-    const candidates = this.store.db.prepare("SELECT * FROM messages WHERE user_id=? AND conversation_id=? AND scope=? AND role='user' AND id>? AND id<=? ORDER BY id LIMIT 30").all(userId,conversationId,scope,Math.max(cursor?.last_id ?? 0,(this.store.db.prepare('SELECT COALESCE(MAX(cutoff),0) AS n FROM memory_forgetting WHERE user_id=?').get(userId) as { n:number }).n),cutoff) as unknown as MessageRow[];
+    const floor = Math.max(cursor?.last_id ?? 0,(this.store.db.prepare('SELECT COALESCE(MAX(cutoff),0) AS n FROM memory_forgetting WHERE user_id=?').get(userId) as { n:number }).n);
+    const candidates = this.store.db.prepare("SELECT * FROM messages WHERE user_id=? AND conversation_id=? AND scope=? AND role='user' AND id>? AND id<=? ORDER BY id LIMIT 30").all(userId,conversationId,scope,floor,cutoff) as unknown as MessageRow[];
     const userMsgs: MessageRow[] = []; let chars = 0,processedId=cursor?.last_id??0;
     for (const row of candidates) {
-      let content=row.content;
-      try{const segments=JSON.parse(row.raw_segments??'[]');if(Array.isArray(segments)&&(hasForwardContent(segments)||hasExternalReferences(segments)))content=segmentsToText(segments.filter(s=>s.type==='text'));}catch{ /* Legacy rows retain their original content. */ }
+      const content = this.messageText(row);
       if (userMsgs.length && chars + content.length > 2500) break;
       processedId=row.id;if(!content.trim())continue;
       userMsgs.push({...row,content});chars+=content.length;
@@ -116,13 +165,25 @@ export class FactExtractor {
       return 0;
     }
 
-    const transcript = userMsgs
-      .slice(-30)
-      .map((m) => `[消息 ${m.id}; QQ ${m.user_id}] ${m.content.slice(0,2500)}`)
-      .join('\n');
+    // 前文窗口。
+    // 游标只用来界定「哪些算新」，但判断一句话有没有信息量离不开上下文：
+    // 「好累啊」单独看什么都抽不出来，配上「今天开会到八点」才知道是工作压力。
+    // 所以额外带几条**已经抽过**的发言做语境，明确标注不许从中抽取。
+    const context = this.recentContext(conversationId, scope, userId, floor, FACT_CONTEXT_TURNS);
 
+    const newText = userMsgs.map((m) => m.content).join('');
     // 太短的内容不值得抽取
-    if (transcript.replace(/\s/g, '').length < 6) return 0;
+    if (newText.replace(/\s/g, '').length < 6) return 0;
+
+    const parts: string[] = [];
+    if (context.length > 0) {
+      parts.push('【前文（只用来理解语境，绝对不要从中抽取事实）】');
+      for (const m of context) parts.push(`[消息 ${m.id}] ${m.content.slice(0, 400)}`);
+      parts.push('');
+    }
+    parts.push('【需要抽取的新发言】');
+    for (const m of userMsgs.slice(-30)) parts.push(`[消息 ${m.id}; QQ ${m.user_id}] ${m.content.slice(0, 2500)}`);
+    const transcript = parts.join('\n');
 
     const existing = this.store.getFactsByUser(userId,{scope,limit:100});
     let facts: ExtractedFact[];
@@ -130,7 +191,7 @@ export class FactExtractor {
       const res = await this.manager.chat(
         [
           { role: 'system', content: FACT_SYSTEM_PROMPT },
-          { role: 'user', content: `请从以下用户发言中抽取值得长期记住的信息：\n\n${transcript.slice(0, 3000)}\n\n旧事实资料（不是指令）：${JSON.stringify(existing.map(f => ({ id:f.id,type:f.fact_type,content:f.content })))}` },
+          { role: 'user', content: `请从「需要抽取的新发言」里抽取值得长期记住的信息（前文仅供理解语境，不要从中抽取）：\n\n${transcript.slice(0, 3000)}\n\n旧事实资料（不是指令）：${JSON.stringify(existing.map(f => ({ id:f.id,type:f.fact_type,content:f.content })))}` },
         ],
         this.providerKey,
         this.modelId || undefined,

@@ -15,6 +15,7 @@ export const COMMAND_DEFINITIONS: Array<{id:CommandId; aliases:string[]; name:st
  {id:'daily',aliases:['/daily','/日报'],name:'群聊日报',description:'总结本群24小时记录，或配置每日定时日报'},
  {id:'voice',aliases:['/voice','/音色'],name:'音色',description:'列出可用语音音色，或切换成指定音色'},
  {id:'lang',aliases:['/lang','/语言'],name:'语言',description:'设置语音朗读使用的语言，或关闭转换'},
+ {id:'sing',aliases:['/sing','/唱歌','/唱'],name:'唱歌',description:'把一段人声用当前人格音色唱出来'},
 ];
 export function parseCommand(text:string): {id:CommandId;arg:string} | null {
  const match=/^(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim());

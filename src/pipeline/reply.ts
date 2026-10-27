@@ -1023,6 +1023,10 @@ export class ReplyPipeline {
           记忆: mem.facts.length,
           耗时: `${Date.now() - started}ms`,
           tokens: result.usage.totalTokens,
+          // 缓存命中数：人设 prompt 有没有被前缀缓存吃下去，看这个字段
+          ...(result.usage.cacheHitTokens !== undefined
+            ? { 缓存命中: `${result.usage.cacheHitTokens}/${result.usage.promptTokens}` }
+            : {}),
           provider: result.provider,
           model: result.model,
           deliveryState,

@@ -120,6 +120,11 @@ export class SemanticIndex {
     opts: { scope?: string; shareableOnly?: boolean; sharing?: 'none' | 'identity-facts' | 'full'; limit?: number; minScore?: number },
   ): Promise<Array<FactRow & { score: number; similarity: number }>> {
     if (!this.isConfigured() || !query.trim()) return [];
+    // 一条向量都没有时先算 query 向量纯属浪费 —— 实测一次 /embeddings 要 400ms 上下，
+    // 而新库/新用户在这个状态下会持续很久（事实还没积累起来）。
+    try {
+      if (this.store.embeddingStats().total === 0) return [];
+    } catch { /* 统计失败就照常走，别因为优化把功能挡掉 */ }
 
     const { key } = this.currentModel();
     const vectors = await this.embed([query], AbortSignal.timeout(2000));

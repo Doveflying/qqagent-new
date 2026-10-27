@@ -146,6 +146,31 @@ export class OneBotAction {
     return this.call('delete_msg', { message_id: messageId }, opts);
   }
 
+  /**
+   * 以「文件」形式发到私聊。
+   *
+   * 语音消息（record）在 QQ 里有时长上限，几分钟的歌转出来根本发不出去，
+   * 只能走文件。file 支持本地绝对路径，NapCat 会自己上传。
+   */
+  uploadPrivateFile(userId: number, file: string, name: string, opts?: ActionOptions) {
+    return this.call('upload_private_file', { user_id: userId, file, name }, opts);
+  }
+
+  /** 以「文件」形式发到群 */
+  uploadGroupFile(groupId: number, file: string, name: string, opts?: ActionOptions) {
+    return this.call('upload_group_file', { group_id: groupId, file, name }, opts);
+  }
+
+  /** 按 scope 自动选择群/私聊发文件 */
+  async uploadFileToScope(scope: string, file: string, name: string, opts?: ActionOptions) {
+    const [type, idStr] = scope.split(':');
+    const id = Number(idStr);
+    if (!Number.isFinite(id)) throw new Error(`非法 scope: ${scope}`);
+    return type === 'group'
+      ? this.uploadGroupFile(id, file, name, opts)
+      : this.uploadPrivateFile(id, file, name, opts);
+  }
+
   // ==================== 信息查询 ====================
 
   getForwardMsg(id: string, opts?: ActionOptions) {
@@ -157,6 +182,20 @@ export class OneBotAction {
 
   getImage(file: string, opts?: ActionOptions) {
     return this.call<{ file?: string; url?: string }>('get_image', { file }, { ...opts, throwOnError: true });
+  }
+
+  /**
+   * 取文件（群文件 / 私聊文件消息）。
+   *
+   * 各家实现对返回字段的支持不一致：有的给 url，有的给本地路径，
+   * 有的直接把内容塞进 base64。调用方三种都要兜住，别假设一定有 url。
+   */
+  getFile(fileId: string, opts?: ActionOptions) {
+    return this.call<{ file?: string; url?: string; file_size?: number; base64?: string }>(
+      'get_file',
+      { file_id: fileId },
+      { ...opts, throwOnError: true },
+    );
   }
 
   async getLoginInfo(opts?: ActionOptions) {

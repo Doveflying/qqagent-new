@@ -30,6 +30,7 @@ import { CommandHandler } from './pipeline/commands.js';
 import { stripMention } from './persona/trigger.js';
 import { parseCommand } from './pipeline/command-permissions.js';
 import {SpeechService} from './llm/speech.js';
+import {SingingService} from './llm/singing.js';
 import {ScheduledTasks,naturalReminder} from './tasks/scheduled.js';
 import { createServer } from './server/api.js';
 import { SemanticIndex } from './memory/semantic.js';
@@ -39,6 +40,7 @@ import { setConfigValues } from './config/writer.js';
 import { validateSettings } from './config/settings.js';
 import { loadPersonasFromDir, writePersona, deletePersonaFile } from './persona/files.js';
 import fs from 'node:fs';
+import os from 'node:os';
 import { parse as parseYaml, parseDocument, stringify as stringifyYaml } from 'yaml';
 import type { Persona } from './core/types.js';
 
@@ -256,7 +258,10 @@ async function main(): Promise<void> {
   const napcat = new OneBotClient(app.napcat, getLogger('napcat'));
   const speech=new SpeechService(app,providersMgr,getLogger('speech'));pipeline.attachSpeech(speech);
   const tasks=new ScheduledTasks(app,store,providersMgr,napcat.api,trigger,getLogger('tasks'),()=>napcat.apiReady,personaMgr,speech);
-  const commands = new CommandHandler(app, store, personaMgr, getLogger('cmd'),tasks);tasks.start();
+  const singing=new SingingService(getLogger('singing'));
+  // 点歌本的音频落在 data/songs（不能用 NapCat 的临时目录，那里会被定期清理）
+  const commands = new CommandHandler(app, store, personaMgr, getLogger('cmd'), tasks, singing,
+    path.join(PROJECT_ROOT, 'data', 'songs'));tasks.start();
   const admission = new InboundAdmission(trigger);
   const pokeEvents = new EventDeduper(1024, 2000);
 
@@ -336,11 +341,13 @@ async function main(): Promise<void> {
             isAdmin: trigger.isAdmin(msg.userId),
             canUseCommands: cmdGate.allowed,
             canSwitchPersona: personaGate.allowed,
+            msg,
+            api: napcat.api,
             ...(personaGate.reason ?? cmdGate.reason
               ? { denyReason: personaGate.reason ?? cmdGate.reason }
               : {}),
           });
-          if (cmdResult.handled && cmdResult.reply) {
+          if (cmdResult.handled && (cmdResult.reply || cmdResult.audio)) {
             // 命令也要先记录消息，保持上下文完整
             store.touchSession(
               msg.scope,
@@ -357,8 +364,55 @@ async function main(): Promise<void> {
               messageId: msg.messageId,
               senderName: msg.senderName,
             });
-            await napcat.api.sendToScope(msg.scope, cmdResult.reply, { throwOnError: true });
-            log.info({ scope: msg.scope, cmd: msg.text.slice(0, 20) }, '✅ 已执行命令');
+            // 语音先发，文字跟在后面：先看到"唱完了"再听会显得脱节
+            if (cmdResult.audio) {
+              const clip = cmdResult.audio;
+              const name = clip.name ?? `sing-${Date.now()}.${clip.format}`;
+              if (clip.longForm) {
+                // 长音频已经压成 mp3：走临时文件 + file:// 语音段，
+                // 免得十几 MB 的 base64 挤进一个 WebSocket 帧。
+                const tmp = path.join(os.tmpdir(), name);
+                await fs.promises.writeFile(tmp, clip.data);
+                try {
+                  await napcat.api.sendToScope(
+                    msg.scope,
+                    [{ type: 'record', data: { file: `file:///${tmp.replace(/\\/g, '/')}` } }],
+                    { throwOnError: true, timeoutMs: 120_000 },
+                  );
+                } catch (err) {
+                  // 语音发不出去（客户端限制/转码失败）再退成文件，别让人什么都收不到
+                  log.warn({ err: errorDetails(err) }, '语音发送失败，改发文件');
+                  await napcat.api.uploadFileToScope(msg.scope, tmp, name, {
+                    throwOnError: true,
+                    timeoutMs: 120_000,
+                  });
+                } finally {
+                  await fs.promises.rm(tmp, { force: true }).catch(() => {});
+                }
+              } else {
+                try {
+                  await napcat.api.sendToScope(
+                    msg.scope,
+                    [{ type: 'record', data: { file: `base64://${clip.data.toString('base64')}` } }],
+                    { throwOnError: true },
+                  );
+                } catch (err) {
+                  log.warn({ err: errorDetails(err) }, '语音发送失败，改发文件');
+                  const tmp = path.join(os.tmpdir(), name);
+                  await fs.promises.writeFile(tmp, clip.data);
+                  try {
+                    await napcat.api.uploadFileToScope(msg.scope, tmp, name, {
+                      throwOnError: true,
+                      timeoutMs: 120_000,
+                    });
+                  } finally {
+                    await fs.promises.rm(tmp, { force: true }).catch(() => {});
+                  }
+                }
+              }
+            }
+            if (cmdResult.reply) await napcat.api.sendToScope(msg.scope, cmdResult.reply, { throwOnError: true });
+            log.info({ scope: msg.scope, cmd: msg.text.slice(0, 20), audio: Boolean(cmdResult.audio) }, '✅ 已执行命令');
             return;
           }
         }
@@ -690,7 +744,6 @@ async function main(): Promise<void> {
     log.error({ ...errorDetails(reason),reason:String(reason) }, '未处理的 Promise 拒绝');
   });
 
-  void PROJECT_ROOT;
   void stripMention;
 }
 

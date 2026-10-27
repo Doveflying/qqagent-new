@@ -30,7 +30,9 @@ test('面板内嵌 JavaScript 编译通过',()=>{
 });
 test('设置卡片各类型独立闭合，控件保留原值与保存事件',()=>{
  const html=fs.readFileSync('src/web/panel.html','utf8');
- const script=html.match(/<script[^>]*>([\s\S]*?)<\/script>/)![1]!;
+ // 页面有两个内联脚本：<head> 里那段只负责在首屏前定主题，主体逻辑在最后一个
+ const scripts=[...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(m=>m[1]!);
+ const script=scripts[scripts.length-1]!;
  const renderer=script.slice(script.indexOf('function renderToggle(s)'),script.indexOf('window.applySetting ='));
  const escape=script.split(/\r?\n/).find(line=>line.startsWith('const esc ='))!;
  const render=vm.runInNewContext(escape+'\n'+renderer+'\nrenderToggle');

@@ -135,8 +135,10 @@ llm:
       provider: ""
       model: ""
     embedding:
-      provider: ""
-      model: ""
+      # bge-m3：1024 维，硅基流动按 token 计费极低（一次查询 15 token 左右）。
+      # 未配置时记忆检索会静默退回纯关键词，semantic 开关等于白开。
+      provider: siliconflow
+      model: BAAI/bge-m3
     vision:
       provider: ""
       model: ""
@@ -179,7 +181,7 @@ memory:
     timeDecayHalfLifeDays: 30 # 记忆权重时间衰减半衰期
     # 语义检索：需要先在「模型用途 -> 向量化」配置 embedding 模型
     semantic: true # 打开后按语义相似度召回，未配置模型时自动退回关键词
-    semanticMinScore: 0.35 # 语义召回的最低余弦相似度
+    semanticMinScore: 0.5 # 语义召回的最低余弦相似度
     # 跨会话记忆策略：
     #   identity-facts = 只共享"用户是谁"的中性事实（昵称/喜好/身份），对话内容按群隔离
     #   full           = 全部共享（有隐私风险）
@@ -281,4 +283,10 @@ speech:
     instructionsField: ""
     maxChars: 800
     format: wav
-  allowedDirs: ["C:/napcat/cache","C:/napcat/cache/records"]
+  # OneBot 取回来的音频/图片是本地路径，必须在这里才能被读取。
+  # NapCat 把收到的文件放在 "Tencent Files/NapCat/temp"，语音在 cache/records。
+  # 本机特有的路径放 config/app.local.yaml（已 gitignore），别写进这里，
+  # 否则会把你的用户名带进仓库，对别人也没用。
+  allowedDirs:
+    - "C:/napcat/cache"
+    - "C:/napcat/cache/records"

@@ -113,9 +113,13 @@ export function segmentsToText(segments: ObMessageSegment[], selfId = 0): string
       case 'video':
         parts.push('[视频]');
         break;
-      case 'file':
-        parts.push('[文件]');
+      case 'file': {
+        // 带上文件名：光给一个「[文件]」，模型只能回「打不开」。
+        // 有名字至少能看出是歌、是文档还是压缩包。
+        const name = String(seg.data['name'] ?? seg.data['file_name'] ?? seg.data['file'] ?? '');
+        parts.push(name ? `[文件:${name}]` : '[文件]');
         break;
+      }
       case 'reply':
         // 引用回复：忽略引用内容本身，不阻塞语义
         break;

@@ -55,7 +55,15 @@ config/stickers/manifest.json
 .piptest/
 .svc-env/
 .svc-tmp/
-tools/
+# tools/ 整体忽略：里面是第三方克隆，seed-vc-main 带 2.4G 权重。
+# 但我们自己写的胶水脚本要进仓库，否则别人克隆下来 /sing 直接跑不起来。
+tools/*
+!tools/curl-split-dl.sh
+!tools/hf-fast-dl.py
+!tools/hf-fetch.py
+!tools/seed-vc-main/
+tools/seed-vc-main/*
+!tools/seed-vc-main/svc_*.py
 scripts/archive/
 _export_tmp/
 export/

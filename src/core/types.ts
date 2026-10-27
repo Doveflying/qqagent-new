@@ -44,7 +44,7 @@ export const NapCatSchema = z.object({
     .prefault({}),
 });
 
-export const COMMAND_IDS = ['help', 'persona', 'personas', 'memory', 'forget', 'emotion', 'new', 'topics', 'stats', 'remind', 'reminders', 'cancelremind', 'daily', 'voice', 'lang'] as const;
+export const COMMAND_IDS = ['help', 'persona', 'personas', 'memory', 'forget', 'emotion', 'new', 'topics', 'stats', 'remind', 'reminders', 'cancelremind', 'daily', 'voice', 'lang', 'sing'] as const;
 export type CommandId = typeof COMMAND_IDS[number];
 export const CommandPermissionSchema = z.enum(['admin', 'all', 'whitelist']);
 export type CommandPermission = z.infer<typeof CommandPermissionSchema>;
@@ -56,6 +56,7 @@ export const CommandPermissionsSchema = z.object({
   remind:CommandPermissionSchema.optional(),reminders:CommandPermissionSchema.optional(),cancelremind:CommandPermissionSchema.optional(),daily:CommandPermissionSchema.optional(),
   voice:CommandPermissionSchema.optional(),
   lang:CommandPermissionSchema.optional(),
+  sing:CommandPermissionSchema.optional(),
 }).strict();
 
 export const TriggerSchema = z.object({
@@ -787,6 +788,8 @@ export interface LlmUsage {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
+  /** 其中命中前缀缓存的 token 数（供应商回传时才有），用来观察人设 prompt 的缓存命中 */
+  cacheHitTokens?: number;
 }
 
 export interface LlmResult {

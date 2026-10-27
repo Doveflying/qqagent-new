@@ -273,6 +273,26 @@ CREATE TABLE IF NOT EXISTS sticker_usage (
   id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL, file TEXT NOT NULL, created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sticker_usage ON sticker_usage(scope,created_at DESC);
+
+-- ============================================================
+-- 点歌本：用户说过「这首叫 XXX」的音频，存名字和落盘路径
+-- ============================================================
+-- 为什么要单独存文件：NapCat 的 temp 目录会被定期清理，
+-- 只记路径的话过两天就变成死链，点歌直接失败。
+CREATE TABLE IF NOT EXISTS songs (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  scope      TEXT    NOT NULL,          -- 谁记的，私聊/群各自独立
+  name       TEXT    NOT NULL,          -- 规范化后的名字，匹配用
+  display    TEXT    NOT NULL,          -- 用户原本的写法，展示用
+  file       TEXT    NOT NULL,          -- 相对 data/songs 的文件名
+  ext        TEXT    NOT NULL DEFAULT 'mp3',
+  bytes      INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  used_count INTEGER NOT NULL DEFAULT 0,
+  last_used  INTEGER,
+  UNIQUE(scope, name)
+);
+CREATE INDEX IF NOT EXISTS idx_songs_scope ON songs(scope, last_used DESC);
 CREATE TABLE IF NOT EXISTS reply_deliveries (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   scope TEXT NOT NULL,
