@@ -605,6 +605,28 @@ body[data-bubble="outline"] .row.me .bubble {
 }
 .avatar-pick:active { background: var(--bg-hover); }
 
+/* 编辑人设：名字输入 + 多行字段 + 可折叠的设定全文 */
+.edit-name {
+  width: 100%; box-sizing: border-box;
+  height: 38px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 10px;
+  background: var(--bg-card);
+  font-family: inherit; font-size: 17px; font-weight: 600; color: var(--text);
+}
+.field-block { padding: 12px 4px; border-bottom: 1px solid var(--line-soft); }
+.field-block > label { display: block; font-size: 13px; color: var(--text-2); margin-bottom: 6px; }
+.field-block textarea,
+.edit-details textarea {
+  width: 100%; box-sizing: border-box;
+  border: 1px solid var(--line); border-radius: 10px;
+  background: var(--bg-card); padding: 9px 10px;
+  font-family: inherit; font-size: 15px; line-height: 1.65; color: var(--text);
+  resize: vertical;
+}
+.edit-details { padding: 12px 4px 4px; }
+.edit-details summary { font-size: 14px; color: var(--text-2); padding: 4px 0 6px; }
+.edit-details textarea { font-size: 13px; line-height: 1.75; }
+
 /* ==================== 提示 ==================== */
 
 .toast {

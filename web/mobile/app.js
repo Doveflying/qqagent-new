@@ -803,6 +803,7 @@ function openProfile(id) {
        </div>
      </div>
      <div class="cell-group" style="margin:0 0 6px">
+       <div class="cell" data-act="edit"><span class="cell-label">编辑人设</span><span class="cell-arrow">›</span></div>
        <div class="cell" data-act="avatar"><span class="cell-label">换头像</span><span class="cell-arrow">›</span></div>
      </div>
      ${ch.identity ? `<div class="profile-field"><b>身份</b>${esc(ch.identity)}</div>` : ''}
@@ -821,6 +822,145 @@ function openProfile(id) {
   $('[data-act="close"]').onclick = () => closeSheet();
   const avatarRow = $('[data-act="avatar"]');
   if (avatarRow) avatarRow.onclick = () => void changeAvatar(ch.id);
+  $('[data-act="edit"]').onclick = () => openEditPersona(ch.id);
+}
+
+// ==================== 编辑人设 ====================
+
+/**
+ * 字段按「影响像不像」排：怎么说话 > 性格 > 身份/年龄 > 关系/称呼 > 签名/第一句。
+ * 有 rawSystemPrompt 的角色（人设库来的）在 prompt.ts 里会整段顶替结构化字段，
+ * 所以这里把它折叠起来放最后，并且说清楚两边的优先级 —— 不说明白，用户改半天没效果。
+ */
+function openEditPersona(id) {
+  const ch = state.chars.find((c) => c.id === id);
+  if (!ch) return;
+  const raw = (ch.rawSystemPrompt || '').trim();
+  const traits = (ch.traits || []).join('，');
+
+  openSheet(
+    `<div class="sheet-head">
+       <button data-back>‹ 资料</button>
+       <span style="flex:1;text-align:center">编辑人设</span>
+       <button data-close>取消</button>
+     </div>
+
+     <div class="profile-top" style="padding:10px 4px 6px;align-items:center">
+       ${avatarHtml(ch)}
+       <div style="flex:1;min-width:0">
+         <input id="epName" class="edit-name" maxlength="20" value="${esc(ch.name)}" placeholder="她的名字" autocomplete="off" />
+         <div class="field-hint" style="padding:5px 0 0">名字和头像都会显示在会话列表里</div>
+       </div>
+     </div>
+
+     <div class="field-block">
+       <label>怎么说话（最影响像不像）</label>
+       <textarea id="epStyle" rows="4" placeholder="写具体的：句子长短、口头禅、怎么称呼你、用不用颜文字、会不会岔开话题…">${esc(ch.speakingStyle)}</textarea>
+     </div>
+
+     <div class="field-row"><label>性格</label><input id="epTraits" value="${esc(traits)}" placeholder="逗号分隔，如 温柔，爱开玩笑" autocomplete="off" /></div>
+     <div class="field-row"><label>身份</label><input id="epIdentity" value="${esc(ch.identity)}" placeholder="如 隔壁班的学姐" autocomplete="off" /></div>
+     <div class="field-row"><label>年龄</label><input id="epAge" value="${esc(ch.age)}" placeholder="如 19" inputmode="numeric" autocomplete="off" /></div>
+     <div class="field-row"><label>关系</label><input id="epRelation" value="${esc(ch.relation)}" placeholder="如 同一个社团的学姐" autocomplete="off" /></div>
+     <div class="field-row"><label>称呼你</label><input id="epCallMe" value="${esc(ch.callMe)}" placeholder="如 学弟" autocomplete="off" /></div>
+     <div class="field-row"><label>签名</label><input id="epSignature" value="${esc(ch.signature)}" placeholder="会话列表里那行小字" autocomplete="off" /></div>
+     <div class="field-block">
+       <label>她的第一句话</label>
+       <textarea id="epOpening" rows="2" placeholder="加上好友后她先说这句，留空就等你开口">${esc(ch.opening)}</textarea>
+     </div>
+
+     ${
+       raw
+         ? `<details class="edit-details">
+              <summary>设定全文 · ${raw.length} 字（她按这段说话）</summary>
+              <div class="field-hint" style="padding:2px 0 8px">这个角色带完整设定，她每轮只读下面这段，上面的结构化字段不参与。想改成按上面那几格说话，先点「清空」。</div>
+              <textarea id="epRaw" rows="10">${esc(raw)}</textarea>
+              <button class="avatar-pick" style="margin-top:8px" data-act="clearRaw">清空这段，改用上面的字段</button>
+            </details>`
+         : ''
+     }
+
+     <div class="sheet-actions">
+       <button class="danger" data-act="del">删除好友</button>
+       <button class="primary" data-act="save">保存</button>
+     </div>`,
+  );
+
+  $('[data-back]').onclick = () => openProfile(ch.id);
+  const saveBtn = $('[data-act="save"]');
+
+  if (raw) {
+    $('[data-act="clearRaw"]').onclick = () => {
+      $('#epRaw').value = '';
+      toast('保存后她就按上面的字段说话', 2600);
+    };
+  }
+
+  saveBtn.onclick = async () => {
+    const name = $('#epName').value.trim();
+    if (!name) {
+      toast('名字不能空');
+      $('#epName').focus();
+      return;
+    }
+    const payload = {
+      name,
+      speakingStyle: $('#epStyle').value.trim(),
+      traits: $('#epTraits')
+        .value.split(/[,，、]/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+      identity: $('#epIdentity').value.trim(),
+      age: $('#epAge').value.trim(),
+      relation: $('#epRelation').value.trim(),
+      callMe: $('#epCallMe').value.trim(),
+      signature: $('#epSignature').value.trim(),
+      opening: $('#epOpening').value.trim(),
+    };
+    // 有设定全文就一起交（可能被清空），没有就别塞空串去覆盖别处来的内容
+    if (raw) payload.rawSystemPrompt = $('#epRaw').value.trim();
+
+    saveBtn.disabled = true;
+    saveBtn.textContent = '保存中…';
+    try {
+      await api(`/api/characters/${ch.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+      await refreshState();
+      renderChats();
+      renderContacts();
+      if (state.chatOpen && state.current?.id === ch.id) renderChatHeader();
+      openProfile(ch.id);
+      toast('改好了');
+    } catch (e) {
+      toast(e.message);
+      saveBtn.disabled = false;
+      saveBtn.textContent = '保存';
+    }
+  };
+
+  $('[data-act="del"]').onclick = () => {
+    openSheet(`<div class="sheet-head"><span>删除好友</span><button data-close>取消</button></div>
+      <div class="profile-field" style="border-top:none">删掉「${esc(ch.name)}」之后，和她的聊天记录、记忆、动态都会一起没掉，恢复不了。</div>
+      <div class="sheet-actions">
+        <button data-act="back">再想想</button>
+        <button class="danger" data-act="confirmDel">删除</button>
+      </div>`);
+    $('[data-act="back"]').onclick = () => openEditPersona(ch.id);
+    $('[data-act="confirmDel"]').onclick = async () => {
+      try {
+        await api(`/api/characters/${ch.id}`, { method: 'DELETE' });
+        const wasOpen = state.chatOpen && state.current?.id === ch.id;
+        closeSheet();
+        await refreshState();
+        renderChats();
+        renderContacts();
+        if (wasOpen) closeChat();
+        switchTab('chats');
+        toast(`已删除 ${ch.name}`);
+      } catch (e) {
+        toast(e.message);
+      }
+    };
+  };
 }
 
 // ==================== 底部弹层 ====================
@@ -1038,7 +1178,7 @@ function openNewPersona() {
       renderContacts();
       closeSheet();
       switchTab('chats');
-      toast(`已添加 ${ch.name}`);
+      toast(`已添加 ${ch.name} · 资料里能继续补设定`, 2600);
     } catch (e) {
       toast(e.message);
       saveBtn.disabled = false;
