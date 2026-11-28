@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "note": "Companion 自带的贴纸库。素材复制自 QQ 侧 config/stickers/qq/，但这份清单与图片完全归 Companion 所有，QQ 侧改动不会影响这里。file 是相对本目录的文件名。",
+  "entries": [
+    {
+      "file": "qq_8737f8c95208.jpg",
+      "tags": ["speechless", "serious", "awkward", "无语", "严肃"],
+      "desc": "足球运动员被P成锅盖头尖耳，表情严肃",
+      "useWhen": "对方说了离谱的话，无语以对时",
+      "emotions": ["neutral", "surprise"]
+    },
+    {
+      "file": "qq_570dc1c71da1.jpg",
+      "tags": ["shocked", "surprised", "震惊"],
+      "desc": "鸡头瞪眼张大嘴，震惊大喊",
+      "useWhen": "听到离谱消息表示震惊时",
+      "emotions": ["surprise"]
+    },
+    {
+      "file": "qq_de22c4d810e6.jpg",
+      "tags": ["angry", "kick", "生气", "踢"],
+      "desc": "愤怒地伸脚要踢人",
+      "useWhen": "对方惹你生气想踢他时",
+      "emotions": ["anger"]
+    },
+    {
+      "file": "qq_7a9d017a5751.gif",
+      "tags": ["angry", "fight", "生气", "干架"],
+      "desc": "黄脸握拳皱眉，气势汹汹",
+      "useWhen": "想表达不满或准备干架时",
+      "emotions": ["anger"]
+    },
+    {
+      "file": "qq_c868f2e02b77.gif",
+      "tags": ["speechless", "disgust", "无语", "嫌弃"],
+      "desc": "黄脸抠鼻斜眼，一脸无语",
+      "useWhen": "对方说了离谱或无语的话时",
+      "emotions": ["disgust", "neutral"]
+    },
+    {
+      "file": "qq_2fccc8c9aca4.jpg",
+      "tags": ["speechless", "tired", "unamused", "无奈", "累"],
+      "desc": "黄色表情半睁眼，一脸无语",
+      "useWhen": "面对离谱发言，表示无语或无奈时",
+      "emotions": ["tired", "neutral"]
+    },
+    {
+      "file": "qq_1cd504cb2ea5.jpg",
+      "tags": ["smug", "laugh", "facepalm", "得意", "坏笑"],
+      "desc": "黄脸露齿坏笑，一手遮眼一手指前",
+      "useWhen": "调侃对方或表达得意坏笑时",
+      "emotions": ["joy"]
+    },
+    {
+      "file": "qq_fb5806c3268e.jpg",
+      "tags": ["helpless", "speechless", "崩溃", "绝望"],
+      "desc": "表情包举牌没活路了一脸绝望",
+      "useWhen": "遇到糟心事表示崩溃绝望时",
+      "emotions": ["sadness"]
+    },
+    {
+      "file": "qq_026f4f23d99e.jpg",
+      "tags": ["laugh", "happy", "grin", "开心", "大笑"],
+      "desc": "卡通猪呲牙大笑，表情夸张",
+      "useWhen": "表达开心大笑或活跃气氛时",
+      "emotions": ["joy"]
+    },
+    {
+      "file": "qq_ef27e461a577.gif",
+      "tags": ["speechless", "cute", "shy", "发呆", "装可爱"],
+      "desc": "戴眼镜圣诞帽企鹅装少年在雪地发呆",
+      "useWhen": "不知道说什么、装可爱或发呆时",
+      "emotions": ["neutral", "shy"]
+    },
+    {
+      "file": "qq_aa4c7a80990e.jpg",
+      "tags": ["jealous", "cry", "羡慕", "柠檬"],
+      "desc": "流泪拿柠檬，羡慕得要死",
+      "useWhen": "朋友晒幸福或好消息让你羡慕时",
+      "emotions": ["sadness", "anger"]
+    },
+    {
+      "file": "qq_f0e31655ca02.jpg",
+      "tags": ["shocked", "scared", "disbelief", "惊恐", "不敢相信"],
+      "desc": "黄色表情捂耳张嘴惊恐",
+      "useWhen": "听到震惊消息或表示不敢相信时",
+      "emotions": ["surprise", "fear"]
+    },
+    {
+      "file": "qq_63920fe44d09.gif",
+      "tags": ["scared", "surprise", "害怕", "怕怕"],
+      "desc": "黄团子瞪眼张嘴，头顶橘子喊怕怕",
+      "useWhen": "看到吓人的消息时表示害怕",
+      "emotions": ["fear", "surprise"]
+    }
+  ]
+}
