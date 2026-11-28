@@ -632,6 +632,14 @@ body[data-bubble="outline"] .row.me .bubble {
 .edit-raw-tools .avatar-pick:disabled { opacity: .4; }
 .edit-raw-tools [hidden] { display: none; }
 
+/* 新人设：一句话描述 + AI 生成那一行 */
+.gen-row { display: flex; align-items: center; gap: 10px; padding: 0 4px 4px; flex-wrap: wrap; }
+.gen-row .field-hint { flex: 1; min-width: 140px; }
+.gen-row .avatar-pick:disabled { opacity: .55; }
+/* 折叠区里的字段按正常字号，别跟着「设定全文」一起缩小 */
+#npMore .field-row, #npMore .field-block { padding-left: 0; padding-right: 0; }
+#npMore textarea { font-size: 15px; line-height: 1.65; }
+
 /* ==================== 提示 ==================== */
 
 .toast {

@@ -894,6 +894,11 @@ function openEditPersona(id) {
        <textarea id="epOpening" rows="2" placeholder="加上好友后她先说这句，留空就等你开口">${esc(ch.opening)}</textarea>
      </div>
 
+     <div class="field-block">
+       <label>经历</label>
+       <textarea id="epBackground" rows="4" placeholder="她的来路、习惯、小秘密。prompt 里这段会作为「经历」交给她">${esc(ch.background)}</textarea>
+     </div>
+
      ${
        hasRawBlock
          ? `<details class="edit-details"${raw ? '' : ' open'}>
@@ -982,6 +987,7 @@ function openEditPersona(id) {
       callMe: $('#epCallMe').value.trim(),
       signature: $('#epSignature').value.trim(),
       opening: $('#epOpening').value.trim(),
+      background: $('#epBackground').value.trim(),
     };
     // 有这段就一起交（可能被清空）；如果原本没有、也没有备份，就别塞空串去覆盖别处来的内容
     const nextRaw = hasRawBlock ? $('#epRaw').value.trim() : null;
@@ -1163,7 +1169,10 @@ function openPersonaHome() {
   $('[data-act="lib"]').onclick = () => void openLibrary();
 }
 
-/** 新人设：先填名字 + 一句话身份就能开聊，其余字段留给后面的编辑页 */
+/**
+ * 新人设：两种入口并存 —— 一句话让 AI 写整份人设，或者自己一格一格填。
+ * AI 写的每一项都落进可编辑的输入框里，改完才保存，不是拿到一份不能动的卡片。
+ */
 function openNewPersona() {
   openSheet(
     `     <div class="sheet-head">
@@ -1171,18 +1180,44 @@ function openNewPersona() {
        <span style="flex:1;text-align:center">新人设</span>
        <button data-close>取消</button>
      </div>
+
+     <div class="field-block">
+       <label>一句话描述，AI 帮你写</label>
+       <textarea id="npAsk" rows="2" placeholder="一个总在深夜写歌的贝斯手，说话很冲但会照顾人"></textarea>
+     </div>
+     <div class="gen-row">
+       <button class="avatar-pick" data-act="gen">✨ 让 AI 写人设</button>
+       <span class="field-hint" id="npGenHint" style="padding:0">会写完名字、身份、说话方式、经历和第一句</span>
+     </div>
+
      <div class="profile-top" style="padding:10px 4px 2px">
        <div class="avatar" id="npAvatar" style="width:58px;height:58px;border-radius:15px;font-size:23px;background-color:var(--bg-hover);color:var(--text-3)">?</div>
        <div>
          <button class="avatar-pick" data-act="pick">从相册选一张</button>
-         <div class="field-hint" style="padding:5px 0 0">不选就先用名字首字顶着，之后在资料页还能换</div>
+         <div class="field-hint" style="padding:5px 0 0">不选就用她名字的首字（或者 AI 挑的那个表情）</div>
        </div>
      </div>
      <div class="field-row"><label>名字</label><input id="npName" maxlength="20" placeholder="非填不可" autocomplete="off" /></div>
      <div class="field-row"><label>身份</label><input id="npIdentity" maxlength="40" placeholder="比如 隔壁班的学姐 / 咖啡店老板" autocomplete="off" /></div>
+     <div class="field-block">
+       <label>怎么说话</label>
+       <textarea id="npStyle" rows="3" placeholder="句子长短、口头禅、怎么称呼你、用不用颜文字"></textarea>
+     </div>
      <div class="field-row"><label>称呼你</label><input id="npCallMe" maxlength="12" placeholder="比如 你名字 / 哥哥" autocomplete="off" /></div>
      <div class="field-row"><label>第一句</label><input id="npOpening" maxlength="80" placeholder="她开口说的第一句话，可留空" autocomplete="off" /></div>
-     <div class="field-hint">填完这几格就能聊了。性格、口癖、示例对话这些，等编辑页做出来再补。</div>
+
+     <details class="edit-details" id="npMore">
+       <summary>更多设定 · 性格 / 关系 / 签名 / 经历</summary>
+       <div class="field-row"><label>性格</label><input id="npTraits" placeholder="逗号分隔，如 温柔，爱开玩笑" autocomplete="off" /></div>
+       <div class="field-row"><label>关系</label><input id="npRelation" maxlength="40" placeholder="比如 同一个社团的学姐" autocomplete="off" /></div>
+       <div class="field-row"><label>签名</label><input id="npSignature" maxlength="40" placeholder="会话列表里那行小字" autocomplete="off" /></div>
+       <div class="field-block">
+         <label>经历</label>
+         <textarea id="npBackground" rows="3" placeholder="她的来路、习惯、小秘密——写得越具体，越像真的"></textarea>
+       </div>
+     </details>
+
+     <div class="field-hint">只有名字必填。上面每一格都能改，AI 写的也一样；改完点保存才会落库。</div>
      <div class="sheet-actions">
        <button class="primary" data-act="save">保存</button>
        <button data-close>取消</button>
@@ -1191,12 +1226,20 @@ function openNewPersona() {
   const nameEl = $('#npName');
   const saveBtn = $('[data-act="save"]');
   const avatarEl = $('#npAvatar');
+  const genBtn = $('[data-act="gen"]');
+  const genHint = $('#npGenHint');
+  const moreEl = $('#npMore');
   let pickedAvatar = '';
+  let pickedEmoji = '';
+  let genDraft = null;
 
   const paintAvatar = () => {
     if (pickedAvatar) {
       avatarEl.style.backgroundImage = `url('${pickedAvatar}')`;
       avatarEl.textContent = '';
+    } else if (pickedEmoji) {
+      avatarEl.style.backgroundImage = '';
+      avatarEl.textContent = pickedEmoji;
     } else {
       avatarEl.style.backgroundImage = '';
       avatarEl.textContent = [...(nameEl.value.trim() || '?')][0] || '?';
@@ -1215,6 +1258,47 @@ function openNewPersona() {
   };
   nameEl.focus();
 
+  // 一句话 → 整份人设。名字里已经填了东西的话，把它当提示传过去，别让 AI 另起一个名字。
+  genBtn.onclick = async () => {
+    const description = $('#npAsk').value.trim();
+    if (!description) {
+      toast('先写一句你想要的角色');
+      $('#npAsk').focus();
+      return;
+    }
+    genBtn.disabled = true;
+    genBtn.textContent = '写人设中…';
+    genHint.textContent = '正在写她的说话方式和经历，大概几秒';
+    try {
+      const r = await api('/api/characters/generate', {
+        method: 'POST',
+        body: JSON.stringify({ description, name: nameEl.value.trim() || undefined }),
+      });
+      const d = r?.draft || {};
+      genDraft = d;
+      nameEl.value = d.name || nameEl.value;
+      $('#npIdentity').value = d.identity || '';
+      $('#npCallMe').value = d.callMe || '';
+      $('#npOpening').value = d.opening || '';
+      $('#npStyle').value = d.speakingStyle || '';
+      $('#npTraits').value = (d.traits || []).join('，');
+      $('#npRelation').value = d.relation || '';
+      $('#npSignature').value = d.signature || '';
+      $('#npBackground').value = d.background || '';
+      pickedEmoji = d.emoji || '';
+      paintAvatar();
+      moreEl.open = true; // 生成的经历/性格藏在折叠里，敞开给她看
+      genHint.textContent = d.name ? `写好了：${d.name}。不满意就改，或者再写一次` : '写好了，看看有没有要改的';
+      moreEl.scrollIntoView({ block: 'nearest' });
+    } catch (e) {
+      genHint.textContent = '';
+      toast(e.message, 3600);
+    } finally {
+      genBtn.disabled = false;
+      genBtn.textContent = '✨ 让 AI 写人设';
+    }
+  };
+
   saveBtn.onclick = async () => {
     const name = nameEl.value.trim();
     if (!name) {
@@ -1224,6 +1308,10 @@ function openNewPersona() {
     }
     saveBtn.disabled = true;
     saveBtn.textContent = '保存中…';
+    const traits = $('#npTraits')
+      .value.split(/[,，、]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
     try {
       const ch = await api('/api/characters', {
         method: 'POST',
@@ -1232,6 +1320,22 @@ function openNewPersona() {
           identity: $('#npIdentity').value.trim(),
           callMe: $('#npCallMe').value.trim(),
           opening: $('#npOpening').value.trim(),
+          speakingStyle: $('#npStyle').value.trim(),
+          traits,
+          relation: $('#npRelation').value.trim(),
+          signature: $('#npSignature').value.trim(),
+          background: $('#npBackground').value.trim(),
+          // AI 顺手给的语气强度、禁忌和示例对话，界面上没位置展示，但直接决定她像不像
+          ...(genDraft
+            ? {
+                ...(typeof genDraft.temperature === 'number' ? { temperature: genDraft.temperature } : {}),
+                ...(genDraft.taboo ? { taboo: genDraft.taboo } : {}),
+                ...(Array.isArray(genDraft.examples) && genDraft.examples.length
+                  ? { examples: genDraft.examples.slice(0, 4) }
+                  : {}),
+              }
+            : {}),
+          ...(pickedEmoji && !pickedAvatar ? { avatarType: 'emoji', avatarValue: pickedEmoji } : {}),
         }),
       });
       // 头像单独走上传：先有 id，再补这一张
