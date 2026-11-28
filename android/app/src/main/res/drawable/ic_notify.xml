@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 通知栏小图标：必须是纯白剪影（系统只取 alpha），用 launcher 图标会渲染成一坨色块 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,3.2c-4.9,0 -8.8,3.4 -8.8,7.6c0,2.3 1.2,4.3 3.2,5.7l-0.7,3.3c-0.1,0.5 0.4,0.9 0.9,0.6l3.7,-2.1c0.5,0.1 1.1,0.1 1.7,0.1c4.9,0 8.8,-3.4 8.8,-7.6S16.9,3.2 12,3.2z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="0"
+        android:pathData="M0,0h24v24h-24z" />
+</vector>

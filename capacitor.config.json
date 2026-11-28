@@ -1,0 +1,12 @@
+{
+  "appId": "app.companion.chat",
+  "appName": "Companion",
+  "webDir": "app/www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#f2f3f5",
+    "allowMixedContent": false
+  }
+}
