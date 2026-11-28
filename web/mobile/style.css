@@ -626,6 +626,11 @@ body[data-bubble="outline"] .row.me .bubble {
 .edit-details { padding: 12px 4px 4px; }
 .edit-details summary { font-size: 14px; color: var(--text-2); padding: 4px 0 6px; }
 .edit-details textarea { font-size: 13px; line-height: 1.75; }
+/* 设定全文下方的两个动作：清空 / 恢复原稿 */
+.edit-raw-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.edit-raw-tools .avatar-pick { font-size: 13px; }
+.edit-raw-tools .avatar-pick:disabled { opacity: .4; }
+.edit-raw-tools [hidden] { display: none; }
 
 /* ==================== 提示 ==================== */
 

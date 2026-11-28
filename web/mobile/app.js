@@ -827,6 +827,27 @@ function openProfile(id) {
 
 // ==================== 编辑人设 ====================
 
+// 设定全文的原稿备份。只存在这台手机上，不进后端，也不参与任何同步；
+// 换角色 id 就是不同的 key，删好友时一起清掉。
+const RAW_STASH_PREFIX = 'companion.rawStash.';
+
+function readRawStash(id) {
+  try {
+    return localStorage.getItem(RAW_STASH_PREFIX + id) || '';
+  } catch {
+    return '';
+  }
+}
+
+function writeRawStash(id, text) {
+  try {
+    if (text && text.trim()) localStorage.setItem(RAW_STASH_PREFIX + id, text);
+    else localStorage.removeItem(RAW_STASH_PREFIX + id);
+  } catch {
+    /* 存储满了或者被禁用，就当没有备份，不影响主流程 */
+  }
+}
+
 /**
  * 字段按「影响像不像」排：怎么说话 > 性格 > 身份/年龄 > 关系/称呼 > 签名/第一句。
  * 有 rawSystemPrompt 的角色（人设库来的）在 prompt.ts 里会整段顶替结构化字段，
@@ -837,6 +858,10 @@ function openEditPersona(id) {
   if (!ch) return;
   const raw = (ch.rawSystemPrompt || '').trim();
   const traits = (ch.traits || []).join('，');
+  // 清空是不可逆的（保存后原稿就没了），所以在本地留一份备份：
+  // 清空、或者整段换掉时存进 localStorage，重新进这个页面还能拿回来。
+  const stash = readRawStash(ch.id);
+  const hasRawBlock = !!raw || !!stash;
 
   openSheet(
     `<div class="sheet-head">
@@ -870,12 +895,23 @@ function openEditPersona(id) {
      </div>
 
      ${
-       raw
-         ? `<details class="edit-details">
-              <summary>设定全文 · ${raw.length} 字（她按这段说话）</summary>
-              <div class="field-hint" style="padding:2px 0 8px">这个角色带完整设定，她每轮只读下面这段，上面的结构化字段不参与。想改成按上面那几格说话，先点「清空」。</div>
-              <textarea id="epRaw" rows="10">${esc(raw)}</textarea>
-              <button class="avatar-pick" style="margin-top:8px" data-act="clearRaw">清空这段，改用上面的字段</button>
+       hasRawBlock
+         ? `<details class="edit-details"${raw ? '' : ' open'}>
+              <summary>${
+                raw
+                  ? `设定全文 · ${raw.length} 字（她按这段说话）`
+                  : '设定全文 · 已清空（她现在按上面的字段说话）'
+              }</summary>
+              <div class="field-hint" style="padding:2px 0 8px">${
+                raw
+                  ? '这个角色带完整设定，她每轮只读下面这段，上面的结构化字段不参与。想改成按上面那几格说话，先点「清空」。清掉的原稿会存在手机上，随时能恢复。'
+                  : '原稿存在这台手机上，点「恢复原稿」能拿回来；改完记得点保存。'
+              }</div>
+              <textarea id="epRaw" rows="10" placeholder="一段完整的设定文字，也可以只写几句">${esc(raw)}</textarea>
+              <div class="edit-raw-tools">
+                <button class="avatar-pick" data-act="clearRaw">清空这段，改用上面的字段</button>
+                <button class="avatar-pick" data-act="restoreRaw" hidden>恢复原稿</button>
+              </div>
             </details>`
          : ''
      }
@@ -889,11 +925,41 @@ function openEditPersona(id) {
   $('[data-back]').onclick = () => openProfile(ch.id);
   const saveBtn = $('[data-act="save"]');
 
-  if (raw) {
-    $('[data-act="clearRaw"]').onclick = () => {
-      $('#epRaw').value = '';
-      toast('保存后她就按上面的字段说话', 2600);
+  if (hasRawBlock) {
+    const rawEl = $('#epRaw');
+    const clearBtn = $('[data-act="clearRaw"]');
+    const restoreBtn = $('[data-act="restoreRaw"]');
+    let backup = stash; // 内存里的这一份，用来同步按钮文案
+
+    const syncRawTools = () => {
+      const text = rawEl.value;
+      const hasText = text.trim().length > 0;
+      clearBtn.disabled = !hasText;
+      // 框里的内容已经和原稿一样了就别再提示「恢复」
+      const needRestore = backup.trim().length > 0 && text.trim() !== backup.trim();
+      restoreBtn.hidden = !needRestore;
+      if (needRestore) restoreBtn.textContent = `恢复原稿 · ${backup.trim().length} 字`;
     };
+
+    clearBtn.onclick = () => {
+      const cur = rawEl.value;
+      if (!cur.trim()) return;
+      backup = cur;
+      writeRawStash(ch.id, cur);
+      rawEl.value = '';
+      syncRawTools();
+      toast('保存后她就按上面的字段说话，想反悔点「恢复原稿」', 3000);
+    };
+
+    restoreBtn.onclick = () => {
+      if (!backup.trim()) return;
+      rawEl.value = backup;
+      syncRawTools();
+      toast('原稿放回去了，记得点保存');
+    };
+
+    rawEl.oninput = syncRawTools;
+    syncRawTools();
   }
 
   saveBtn.onclick = async () => {
@@ -917,13 +983,19 @@ function openEditPersona(id) {
       signature: $('#epSignature').value.trim(),
       opening: $('#epOpening').value.trim(),
     };
-    // 有设定全文就一起交（可能被清空），没有就别塞空串去覆盖别处来的内容
-    if (raw) payload.rawSystemPrompt = $('#epRaw').value.trim();
+    // 有这段就一起交（可能被清空）；如果原本没有、也没有备份，就别塞空串去覆盖别处来的内容
+    const nextRaw = hasRawBlock ? $('#epRaw').value.trim() : null;
+    if (hasRawBlock) payload.rawSystemPrompt = nextRaw;
 
     saveBtn.disabled = true;
     saveBtn.textContent = '保存中…';
     try {
       await api(`/api/characters/${ch.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+      // 原稿的去留：没动过就删掉备份；被清空或整段换掉就留一份，下次进来还能捡回来
+      if (hasRawBlock) {
+        if (nextRaw && nextRaw === raw) writeRawStash(ch.id, '');
+        else if (raw) writeRawStash(ch.id, raw);
+      }
       await refreshState();
       renderChats();
       renderContacts();
@@ -948,6 +1020,7 @@ function openEditPersona(id) {
     $('[data-act="confirmDel"]').onclick = async () => {
       try {
         await api(`/api/characters/${ch.id}`, { method: 'DELETE' });
+        writeRawStash(ch.id, ''); // 人都删了，别把她的设定留在手机上
         const wasOpen = state.chatOpen && state.current?.id === ch.id;
         closeSheet();
         await refreshState();
