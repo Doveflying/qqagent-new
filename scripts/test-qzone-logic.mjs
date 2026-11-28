@@ -54,3 +54,41 @@ test('没有她的回复时一律未回', () => {
 test('空列表不炸', () => {
   assert.equal(alreadyAnswered([], c(OTHER, 0), SELF), false);
 });
+
+// ---------- 线上真实踩到的坑：隔了几小时才回，把后来那条也吞了 ----------
+//
+// 一刹那 10:48:33 和 10:48:44 连着发了两条，她 20:14:09 才回（回的是第一条）。
+// 旧判据对第二条也成立（她在这条之后发过言、中间没有别人的评论），
+// 于是第二条被永久标成「已回过」—— 表现就是一拨人同时评论只有一个人收到回复。
+
+test('隔几小时才回的回复，不能把紧接着的后来那条也算成已回', () => {
+  const a = c(OTHER, 0, '在什么地方，我去偶遇一下');
+  const b = c(OTHER + 1, 0.18, '咕咕嘎嘎'); // 11 秒后
+  const comments = [a, b, c(SELF, 564, '楼下便利店后巷')]; // 9.4 小时后才回
+  assert.equal(alreadyAnswered(comments, b, SELF), false, '这条她根本没回，不能算已回');
+  // A 也判未回是刻意的：光看时间戳分不清她回的是 A 还是 B。
+  // 宁可让 replySeen（真实发过的记录）去挡重复，也不要用推断把别人永久静音。
+  assert.equal(alreadyAnswered(comments, a, SELF), false);
+});
+
+test('一拨人连着评论，她只回了一条：其余都不算已回', () => {
+  const a = c(OTHER, 0);
+  const b = c(OTHER + 1, 0.2);
+  const d = c(OTHER + 2, 0.4);
+  const comments = [a, b, d, c(SELF, 300)]; // 5 小时后才回第一条
+  for (const x of [a, b, d]) {
+    assert.equal(alreadyAnswered(comments, x, SELF), false, '没被回过的评论不该被判成已回');
+  }
+});
+
+test('回得及时（20 分钟内）仍然算已回', () => {
+  const a = c(OTHER, 0);
+  const comments = [a, c(SELF, 8)];
+  assert.equal(alreadyAnswered(comments, a, SELF), true, '8 分钟后回的，就是回这条');
+});
+
+test('超过 20 分钟窗口的不算已回（交给 replySeen 兜重复）', () => {
+  const a = c(OTHER, 0);
+  const comments = [a, c(SELF, 30)];
+  assert.equal(alreadyAnswered(comments, a, SELF), false);
+});

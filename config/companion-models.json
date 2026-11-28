@@ -1,0 +1,31 @@
+{
+  "roles": {
+    "chat": {
+      "provider": "",
+      "model": ""
+    },
+    "vision": {
+      "provider": "",
+      "model": ""
+    },
+    "emotion": {
+      "provider": "",
+      "model": ""
+    },
+    "facts": {
+      "provider": "",
+      "model": ""
+    },
+    "summary": {
+      "provider": "",
+      "model": ""
+    },
+    "asr": {
+      "provider": "",
+      "model": ""
+    }
+  },
+  "defaultProvider": "",
+  "defaultModel": "",
+  "note": ""
+}

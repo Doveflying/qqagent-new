@@ -21,6 +21,11 @@ docs/*
 !docs/group-policy.png
 !docs/usage-budget.png
 !docs/self-post-schedule.png
+# 桌面版 / 手机版：部署与打包说明，跟着代码走
+!docs/companion.md
+!docs/companion-mobile.md
+!docs/companion-apk.md
+!docs/desktop-exe.md
 docs/online-*.json
 docs/online-*.md
 docs/*-result.json
@@ -81,10 +86,31 @@ app/smoke.txt
 *.db-shm
 *.db.*
 
-# 参考素材：体积大，且夹着二维码截图
+# 参考素材：体积大，且夹着二维码截图、人像原图
 refs/*.wav
 refs/*.mp3
 refs/*.png
+refs/*.jpg
+refs/*.jpeg
+
+# 用量统计是运行时数据，配置意图看 config/companion-models.json
+config/companion-usage.json
+
+# 桌面壳 / 手机 App 的构建产物
+release/
+app/www/
+desktop/.build/
+output/
+
+# 安卓工程：只提交源码，构建产物和本机路径、签名都不进仓库
+android/.gradle/
+android/build/
+android/app/build/
+android/capacitor-cordova-android-plugins/
+android/app/src/main/assets/public/
+android/local.properties
+android/local-signing.properties
+android/*.jks
 
 # 临时诊断脚本（下划线开头都是排查用的，不进仓库）
 deploy/_*

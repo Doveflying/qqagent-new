@@ -365,7 +365,8 @@ function styledFixture(opts: { style?: boolean; chatThrows?: boolean; reply?: st
     const personas = new PersonaManager([PersonaSchema.parse({ id: 'shiori', name: '志绪理', systemPrompt: '说话很短，偶尔毒舌' })], cfg, store, log);
     const api = { sendToScope: async () => ({ message_id: 1 }) } as unknown as OneBotAction;
     const tasks = new ScheduledTasks(cfg, store, providers, api, trigger, log, () => true, personas);
-    const task = tasks.createReminder('private:1', 1, '交作业', Date.now() + 1000);
+    // 别写 Date.now() + 1000：createReminder 内部再取一次 now，跨过 1ms 就会判成「时间已过」而随机失败
+    const task = tasks.createReminder('private:1', 1, '交作业', Date.now() + 60_000);
     return { tasks, task, store, captured: () => captured };
 }
 

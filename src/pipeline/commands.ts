@@ -15,11 +15,12 @@ import type { AppConfig, InboundMessage } from '../core/types.js';
 import type { MemoryStore } from '../memory/store.js';
 import type { PersonaManager } from '../persona/manager.js';
 import type { OneBotAction } from '../onebot/action.js';
-import type { SingingService } from '../llm/singing.js';
+import type { SingingService, SingingResult } from '../llm/singing.js';
 import { readSource } from '../llm/media.js';
 import { wavDurationSec, wavToMp3 } from '../llm/audio-out.js';
 import { SongStore, type SongHit, type SongRecord } from '../memory/songs.js';
 import { detectSongNaming, detectSongRequest, isAffirmative, isNegative } from './song-intent.js';
+import { parseSingMode, type SingMode } from './sing-mode.js';
 import { EMOTION_LABELS_CN } from '../emotion/analyzer.js';
 import { FACT_TYPE_CN } from '../memory/extractor.js';
 import { parseCommand, authorizeCommand } from './command-permissions.js';
@@ -93,6 +94,26 @@ export function pickAudioSource(
   return null;
 }
 
+/**
+ * 配乐去向的一句话说明。
+ *
+ * 同样是 keptBacking=false，在「纯人声」和「带配乐」两种请求下含义完全相反：
+ * 一个是我们主动去掉的，一个是没保住。混成一句"唱完了"，用户没法判断到底出了什么。
+ */
+export function backingNote(
+  mode: SingMode,
+  r: { keptBacking: boolean; splitNote: SingingResult['splitNote'] },
+): string {
+  if (mode === 'vocal') {
+    if (r.splitNote === 'ok') return '配乐已去掉，纯人声';
+    if (r.splitNote === 'dry') return '本来就是干声，没有配乐可去';
+    return '伴奏没能分离掉，可能还带着原来的配乐';
+  }
+  if (r.keptBacking) return '伴奏保留了';
+  if (r.splitNote === 'dry') return mode === 'backing' ? '本来就是干声，没有配乐可以加' : '本来就是干声';
+  return '伴奏没保住（分离失败），只剩人声';
+}
+
 export interface CommandContext {
   scope: string;
   scopeType: 'private' | 'group';
@@ -129,6 +150,22 @@ export interface CommandResult {
 /** 命令处理器的返回值：handled 由 tryHandle 统一补上，各 handler 只管内容。 */
 type CommandPayload = Omit<CommandResult, 'handled'>;
 
+/** 「你是说《X》吗」这个待确认状态 */
+interface PendingSong {
+  songId: number;
+  display: string;
+  at: number;
+  /** 用户当时要的是纯人声还是带配乐，确认后要照着做 */
+  mode: SingMode;
+}
+
+/** 一次转换的选项 */
+interface SingOptions {
+  semitones: number;
+  /** null = 用户没指定，按默认（带配乐） */
+  mode: SingMode;
+}
+
 export class CommandHandler {
   /** 点歌本；没给 songsDir 就不启用（测试/精简部署） */
   private readonly songs: SongStore | null;
@@ -138,7 +175,7 @@ export class CommandHandler {
    * 只放内存：确认是几秒钟内的事，重启丢了也无所谓，
    * 不值得为它加一张表和一次迁移。
    */
-  private readonly pendingConfirm = new Map<string, { songId: number; display: string; at: number }>();
+  private readonly pendingConfirm = new Map<string, PendingSong>();
 
   constructor(
     private readonly cfg: AppConfig,
@@ -168,7 +205,7 @@ export class CommandHandler {
           const gate = authorizeCommand(this.cfg.trigger, 'sing', ctx.userId);
           if (!gate.allowed) return { handled: true, reply: gate.reason + '。' };
           try {
-            return { handled: true, ...(await this.singSong(song, ctx, { semitones: 0 })) };
+            return { handled: true, ...(await this.singSong(song, ctx, { semitones: 0, mode: pending.mode })) };
           } catch (e) {
             return { handled: true, reply: `唱不了：${(e as Error).message}` };
           }
@@ -180,13 +217,16 @@ export class CommandHandler {
 
     // 自然语言起名 / 点歌。只在私聊里做 —— 群里人多口杂，"唱X"太容易被误触发。
     if (ctx.scopeType === 'private' && this.songs) {
-      const named = detectSongNaming(text);
+      // 「唱雨爱 纯人声」里的输出方式要先摘掉，否则会被当成歌名的一部分去查，
+      // 永远匹配不上。
+      const want = parseSingMode(text);
+      const named = detectSongNaming(want.rest);
       if (named) return { handled: true, ...(await this.nameSong(named, ctx)) };
-      const asked = detectSongRequest(text);
+      const asked = detectSongRequest(want.rest);
       if (asked) {
         const hit = this.songs.find(ctx.scope, asked);
         // 只有真的记过这首歌才接管，否则交回给模型（「你唱歌真好听」不能变成点歌）
-        if (hit) return { handled: true, ...(await this.requestSong(hit, ctx)) };
+        if (hit) return { handled: true, ...(await this.requestSong(hit, ctx, want.mode)) };
       }
     }
 
@@ -327,7 +367,11 @@ export class CommandHandler {
       return { reply: `「${persona.name}」还没有参考音色。把 10~30 秒的干声放到 voices/${persona.id}-ref.wav 再试。` };
     }
 
-    const arg = ctx.arg.trim();
+    // 输出方式先摘出来：`/sing 纯人声`、`/sing +3 带配乐`、`/sing 记住 雨爱 纯人声`
+    // 都要能认，剩下的 arg 才是歌名/移调/本地路径。
+    const want = parseSingMode(ctx.arg.trim());
+    const mode = want.mode;
+    const arg = want.rest;
 
     // /sing 记住 雨爱司凤版 —— 把最近那条音频绑到这个名字上
     const rememberMatch = arg.match(/^(?:记住|记一下|记下|保存|存)\s*(.+)$/);
@@ -339,7 +383,7 @@ export class CommandHandler {
     // /sing 雨爱司凤版 —— 名字对得上点歌本就直接唱
     if (arg && !/^[+-]?\d+$/.test(arg)) {
       const hit = this.songs?.find(ctx.scope, arg);
-      if (hit) return await this.requestSong(hit, ctx);
+      if (hit) return await this.requestSong(hit, ctx, mode);
     }
 
 
@@ -383,6 +427,7 @@ export class CommandHandler {
         reply: [
           '怎么点歌：把一段有人声的音频发给我（语音，或者直接发 mp3 文件都行），然后发 /sing。',
           '引用那条音频再发 /sing 也可以；不引用就用你最近发过的那一条。',
+          '想要纯人声就加一句「纯人声」，想留着配乐就说「带配乐」——不说的话按原样保留伴奏。',
           '想让某首歌以后一句话就能点，发完音频说一句「这首叫雨爱」，之后说「唱雨爱」就行。',
           arg && !ctx.isAdmin ? '（/sing 后面跟路径只有管理员能用）' : '',
         ].filter(Boolean).join('\n'),
@@ -400,7 +445,7 @@ export class CommandHandler {
     if (source.length > MAX_AUDIO_BYTES) throw new Error(`音频太大（超过 ${MAX_AUDIO_BYTES / 1024 / 1024}MB）`);
 
     const semitones = /^[+-]?\d+$/.test(arg) ? Number(arg) : 0;
-    return await this.singBuffer(source, ext, ctx, semitones);
+    return await this.singBuffer(source, ext, ctx, { semitones, mode });
   }
 
   /**
@@ -409,10 +454,16 @@ export class CommandHandler {
    * 抽出来是因为「直接发音频」和「从点歌本里点」要走完全相同的路径 ——
    * 分离、混音、压 mp3、长音频判定这些逻辑不该有第二份实现。
    */
-  private async singBuffer(source: Buffer, ext: string, ctx: Omit<CommandContext, 'arg'>, semitones: number): Promise<CommandPayload> {
+  private async singBuffer(
+    source: Buffer,
+    ext: string,
+    ctx: Omit<CommandContext, 'arg'>,
+    opts: SingOptions,
+  ): Promise<CommandPayload> {
     const singing = this.singing;
     if (!singing) return { reply: '唱歌功能没启用（服务未注入）。' };
     const persona = this.personas.resolve(ctx.scope, ctx.userId).persona;
+    const { semitones, mode } = opts;
 
     // 先回一句"开始了"。
     //
@@ -420,10 +471,22 @@ export class CommandHandler {
     // 用户根本分不清是在跑、还是根本没收到（实测就有人等到 8 分钟来问"有在做吗"）。
     // 发失败、甚至 api 上压根没这个方法，都不能挡住真正的转换。
     try {
-      await ctx.api?.sendToScope?.(ctx.scope, '收到，开始唱了。带伴奏的要先分人声，几分钟，唱完直接发你。');
+      await ctx.api?.sendToScope?.(
+        ctx.scope,
+        mode === 'vocal'
+          ? '收到，开始唱了。要先分出人声再换音色，几分钟，唱完直接发你。'
+          : '收到，开始唱了。带伴奏的要先分人声，几分钟，唱完直接发你。',
+      );
     } catch { /* 提示发不出去不影响转换 */ }
 
-    const result = await singing.convert({ source, ext, personaId: persona.id, semitones });
+    const result = await singing.convert({
+      source,
+      ext,
+      personaId: persona.id,
+      semitones,
+      // 没说就按默认：带配乐。纯人声也照样分离，只是不混回去。
+      keepBacking: mode !== 'vocal',
+    });
     const audio = result.audio;
 
     // 长音频压成 mp3 再发：137 秒的 wav 有 12 MB，base64 之后 16 MB，
@@ -432,10 +495,10 @@ export class CommandHandler {
     // 注意：实测 QQ 能收远超 60 秒的语音，所以这里不是「改发文件」，
     // 只是换个更省带宽的容器，发送方式仍然是语音。
     const tail = [
-      semitones ? `（移调 ${semitones > 0 ? '+' : ''}${semitones} 半音）` : '',
+      semitones ? `移调 ${semitones > 0 ? '+' : ''}${semitones} 半音` : '',
       // 说清楚配乐的去向，否则用户会以为是功能坏了
-      result.keptBacking ? '（伴奏保留了）' : '',
-    ].filter(Boolean).join('');
+      backingNote(mode, result),
+    ].filter(Boolean).map((s) => `（${s}）`).join('');
 
     const secs = wavDurationSec(audio);
     if (secs > LONG_AUDIO_SEC) {
@@ -476,7 +539,7 @@ export class CommandHandler {
    * 一次性消费：不管这句是不是"对"，问过就清掉 —— 否则用户聊十句之后
    * 突然来一句"对"，就会被理解成要唱歌。
    */
-  private takePending(ctx: Omit<CommandContext, 'arg'>): { songId: number; display: string; at: number } | null {
+  private takePending(ctx: Omit<CommandContext, 'arg'>): PendingSong | null {
     const key = this.pendingKey(ctx);
     const p = this.pendingConfirm.get(key);
     if (!p) return null;
@@ -540,20 +603,31 @@ export class CommandHandler {
    * 只有只是"像"（比如他说「雨爱」而库里是「雨爱司凤版」）才确认一次，
    * 因为这时候自作主张替他选，唱错了比不唱更烦。
    */
-  private async requestSong(hit: SongHit, ctx: Omit<CommandContext, 'arg'>): Promise<CommandPayload> {
+  private async requestSong(
+    hit: SongHit,
+    ctx: Omit<CommandContext, 'arg'>,
+    mode: SingMode = null,
+  ): Promise<CommandPayload> {
     if (!this.singing) return { reply: '唱歌功能没启用（服务未注入）。' };
     const gate = authorizeCommand(this.cfg.trigger, 'sing', ctx.userId);
     if (!gate.allowed) return { reply: gate.reason + '。' };
 
     if (hit.exact) {
       try {
-        return await this.singSong(hit.song, ctx, { semitones: 0 });
+        return await this.singSong(hit.song, ctx, { semitones: 0, mode });
       } catch (e) {
         return { reply: `唱不了：${(e as Error).message}` };
       }
     }
 
-    this.pendingConfirm.set(this.pendingKey(ctx), { songId: hit.song.id, display: hit.song.display, at: Date.now() });
+    // 确认状态里要带上输出方式：用户说的是「唱雨爱 纯人声」，
+    // 确认之后也得按纯人声唱，不能退回去带配乐。
+    this.pendingConfirm.set(this.pendingKey(ctx), {
+      songId: hit.song.id,
+      display: hit.song.display,
+      at: Date.now(),
+      mode,
+    });
     return { reply: `你是说《${hit.song.display}》吗？是的话我就唱。` };
   }
 
@@ -566,14 +640,14 @@ export class CommandHandler {
   private async singSong(
     song: SongRecord,
     ctx: Omit<CommandContext, 'arg'>,
-    opts: { semitones: number },
+    opts: SingOptions,
   ): Promise<CommandPayload> {
     const p = this.songs?.pathOf(song);
     if (!p) return { reply: `《${song.display}》的音频文件不见了，重发一遍再让我记。` };
     const bytes = readFileSync(p);
     if (bytes.length === 0) return { reply: `《${song.display}》存的文件是空的，重发一遍再让我记。` };
 
-    const out = await this.singBuffer(bytes, song.ext, ctx, opts.semitones);
+    const out = await this.singBuffer(bytes, song.ext, ctx, opts);
     this.songs?.touch(song.id);
     return out;
   }
@@ -731,6 +805,7 @@ export class CommandHandler {
       '/reminders — 查看本会话自己的提醒；/cancelremind <任务ID> — 取消',
       '/daily — 本群最近24小时日报；/daily at 21:00 — 每日定时日报',
       '/sing — 引用一条语音，用当前人格音色唱出来（/sing +3 可升三度）',
+      '/sing 纯人声 — 只要人声、去掉配乐；/sing 带配乐 — 保留伴奏（默认）',
       '/sing 列表 — 查看点歌本里都记了哪些歌',
       '私聊里也可以直接说话：「这首叫雨爱司凤版」记一首，「唱雨爱司凤版」直接点',
     ].join('\n');

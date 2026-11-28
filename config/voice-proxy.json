@@ -12,7 +12,8 @@
     "enabled": true,
     "baseURL": "http://127.0.0.1:3900",
     "language": "ja",
-    "note": "VoiceStudio 本地；language 会作为请求字段发给它"
+    "preferVoices": ["e880fd1b"],
+    "note": "VoiceStudio 本地；language 会作为请求字段发给它。preferVoices 里的音色（或 persona id）优先走本机克隆，VoiceStudio 没开才回落到 cloud.voices 里同一音色的云端复刻"
   },
   "cloud": {
     "enabled": true,
@@ -20,10 +21,11 @@
     "baseURL": "https://api.siliconflow.cn/v1",
     "model": "FunAudioLLM/CosyVoice2-0.5B",
     "voice": "speech:shiori24:d9atenucnncc73fcn05g:uhtaensjfbhfuepbwrpk",
-    "note": "云端复刻音色映射：按请求的 voice id 选对应复刻音色；没有映射时用 cloud.voice",
+    "note": "云端复刻音色映射：按本地 voice id 选对应复刻音色；没有映射时用 cloud.voice。cloud.voice 仍是 QQ 侧默认音色，不覆盖",
     "voices": {
       "d917c46b": "speech:shiori24:d9atenucnncc73fcn05g:uhtaensjfbhfuepbwrpk",
-      "cda9363f": "speech:arisa:d9atenucnncc73fcn05g:ypveozjxhcxtkakqeimx"
+      "cda9363f": "speech:arisa:d9atenucnncc73fcn05g:ypveozjxhcxtkakqeimx",
+      "e880fd1b": "speech:adachi:d9atenucnncc73fcn05g:mrvjzhvrizrpisyvbmov"
     }
   }
 }

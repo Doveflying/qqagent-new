@@ -1,46 +1,34 @@
 {
-    "enabled":  true,
-    "persona":  "shiori",
-    "napcat":  {
-                   "url":  "ws://127.0.0.1:3001"
-               },
-    "target":  {
-                   "qzone":  true,
-                   "ugcRight":  1,
-                   "groups":  [
-
-                              ],
-                   "users":  [
-
-                             ],
-                   "fallbackToUsers":  true,
-                   "note":  "优先发 QQ 空间；私聊目标请写在 config/self-post.local.json（已被 .gitignore 排除），不要写在这里。"
-               },
-    "limits":  {
-                   "perDay":  1,
-                   "minGapHours":  18,
-                   "times":  [
-
-                             ],
-                   "jitterMinutes":  20,
-                   "activeFrom":  "09:00",
-                   "activeTo":  "23:00",
-                   "note":  "times 非空就按这些钟点发（前后浮动 jitterMinutes 分钟）；留空则在 activeFrom~activeTo 内随机挑。两次间隔至少 minGapHours 小时"
-               },
-    "llm":  {
-                "providerKey":  "deepseek",
-                "model":  "deepseek-flash"
-            },
-    "style":  {
-                  "minChars":  25,
-                  "maxChars":  90,
-                  "topics":  [
-                                 "今天的心情",
-                                 "刚想到的一件小事",
-                                 "对某句歌词或书里一句话的感觉",
-                                 "有点想吐槽的事",
-                                 "突然想起的一个人"
-                             ],
-                  "note":  "topics 只是给她一个随机起点，不是必须写的内容"
-              }
+  "enabled": true,
+  "persona": "shiori",
+  "napcat": {
+    "url": "ws://127.0.0.1:3001"
+  },
+  "target": {
+    "qzone": true,
+    "ugcRight": 1,
+    "groups": [],
+    "users": [],
+    "fallbackToUsers": true,
+    "note": "优先发 QQ 空间；私聊目标请写在 config/self-post.local.json（已被 .gitignore 排除），不要写在这里。"
+  },
+  "limits": {
+    "perDay": 2,
+    "minGapHours": 8,
+    "times": [],
+    "jitterMinutes": 20,
+    "activeFrom": "09:00",
+    "activeTo": "23:00",
+    "note": "times 非空就按这些钟点发（前后浮动 jitterMinutes 分钟）；留空则在 activeFrom~activeTo 内随机挑。两次间隔至少 minGapHours 小时"
+  },
+  "llm": {
+    "providerKey": "deepseek",
+    "model": "deepseek-flash"
+  },
+  "style": {
+    "minChars": 25,
+    "maxChars": 90,
+    "topics": [],
+    "note": "topics 只是给她一个随机起点，不是必须写的内容"
+  }
 }

@@ -11,6 +11,10 @@
 | 能力 | 说明 |
 |---|---|
 | **桌面控制台** | `app/QQAgent.exe`（C# WinForms，12 KB，零安装）：实时状态、一键启停、强制重登、打开面板、手动发动态 |
+| **独立 AI 好友应用** | `start-companion.cmd`（Electron，端口 3082）：仿 QQ 的五页（消息 / 联系人 / 空间 / 用量健康 / 模型接入），角色来自 `config/personas/` 人设库，也可以说一个角色名让 AI 按原作设定生成并写回人设库；带空间动态与评论、语音条与朗读（按角色混合路由：云端复刻音色走硅基流动、安达樱走本机 VoiceStudio 克隆音色且离线回落自己的云端复刻，都不经过 QQ 的本地语音代理，中文聊天日语朗读）、贴纸与自动补图、多图与引用消息、四维情绪系统、长对话分层摘要、用量成本与健康中心、可在界面里切换各用途模型的接入面板、Wallpaper Engine 动态壁纸、四档活跃度的后台主动消息（关窗收进托盘后她仍会找你，并弹系统通知、托盘显示未读数）、语音能力真实探活。只读共享 QQ 的用户画像，绝不回写。见 [`docs/companion.md`](docs/companion.md) |
+| **Companion 免安装版** | `npm run build:exe` → `release/Companion/Companion.exe`：不用装 Node、不依赖 `node_modules`，整个目录拷走就能用。默认打**本机全量**——角色、聊天记录、各家 API Key、语音音色映射都在包里，打开即是本机状态；发给别人用 `npm run build:exe:clean`（只带人设、Key 留空）。数据在 `%APPDATA%\Companion`，想用包里的库覆盖加 `--reset-data`（旧库自动备份）。图标 `npm run icons` 一次换全套。见 [`docs/desktop-exe.md`](docs/desktop-exe.md) |
+| **Companion 安卓 App** | `npm run build:apk` → `release/Companion-<版本>.apk`（已签名，8.7 MB）。**后端跑在手机里**：Hono + sql.js 编译进 WebView，`node:fs` / `node:sqlite` 换成了 Capacitor 文件系统和 WASM 垫片，业务代码一行没改。角色、Key、语音音色随包带走，聊天记录存在手机私有目录，**和电脑版各用各的**。保活照 QQ 抄了四条：`specialUse` 前台服务 + 电池白名单 + 开机自启 + 后台继续轮询发系统通知。支持朗读（云端复刻音色）和语音条（录音 → ASR）。见 [`docs/companion-apk.md`](docs/companion-apk.md) |
+| **手机端 Companion** | `启动手机版.cmd`：同一个后端（3082）加一层 `/m` 的手机界面，底部四 tab（消息 / 联系人 / 空间 / 我），聊天整页滑入、贴纸、相册与拍照、按角色朗读、动态点赞评论、人设库加好友；和桌面共用 `data/companion.db`，手机聊的电脑上接着看。后端监听局域网时自动生成访问码（`?t=` 换 cookie，本机免验），可「添加到主屏幕」当 App 用。见 [`docs/companion-mobile.md`](docs/companion-mobile.md) |
 | **自发动态** | 按人格自己写 QQ 空间说说，每天最多 1 条、随机时段、可配间隔；空间失败自动改发私聊 |
 | **主动私聊** | `scripts/proactive-dm.mjs`：每天最多 1 条、活跃窗口内随机时间、正在聊天时自动顺延；内容参考最近对话，用她自己的口吻开口 |
 | **角色库同步** | Obsidian 笔记是设定源头，`scripts/obsidian-sync.mjs` 每 10 分钟把人设同步进人格 YAML 并热重载，聊天抽取的长期事实反向导出成笔记 |
@@ -658,7 +662,19 @@ node scripts\sf-clone-voice.mjs --ref refs\voice-cn-24s.wav --name shiori --writ
 - 参考音频**必须 ≤30 秒**，超了合成会报 `audio longer than 30s is not supported`；`refs/voice-cn.wav` 是 30.4 秒，要先用 ffmpeg 裁到 24 秒再复刻。
 - 接口要求同时给「参考音频对应的原话」，脚本默认先用 SenseVoice 转写，转得不准就用 `--text` 手动给。
 - 返回的 `voice` 形如 `speech:shiori24:xxx:yyy`，绑定账号，换账号要重新复刻。
-- 复刻后 `config/speech-backend.json` 的 `cloud.voice` 就是它：本机 VoiceStudio 掉线时走这个音色，云服务器上则直接用它当主 TTS。
+- `--write` 只写 `config/speech-backend.json` 的 `cloud.voice`，也就是 **QQ 侧的默认音色**：本机 VoiceStudio 掉线时走它，云服务器上直接用它当主 TTS。复刻第二个、第三个角色时**不要加 `--write`**，否则会把默认音色覆盖掉。
+
+**云端可以存多个音色**。`config/voice-proxy.json` 的 `cloud.voices` 是一张「本地音色 id → 云端复刻音色」的表，一人一条，互不串音：
+
+```json
+"voices": {
+  "d917c46b": "speech:shiori24:...",
+  "cda9363f": "speech:arisa:...",
+  "e880fd1b": "speech:adachi:..."
+}
+```
+
+Companion 按人设 YAML 的 `voice.voice` 查这张表选音色。`local.preferVoices` 里列出的角色反过来「本机优先」：VoiceStudio 开着就用本地克隆音色，没开才回落到 `cloud.voices` 里**同一个音色**的云端复刻；没有备份就置灰，不借用别人的声音。安达樱的 `e880fd1b` 就是这么配的，参考音频 `refs/adachi-ref.wav`（18 秒）是用她本机克隆音色合成后再复刻的。详见 [`docs/companion.md`](docs/companion.md) 的朗读章节。
 
 ## 唱歌（SVC 音色转换）
 

@@ -11,13 +11,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { CommandHandler, pickAudioSource } from '../src/pipeline/commands.js';
 import { convertTimeoutMs } from '../src/llm/singing.js';
+import { parseSingMode } from '../src/pipeline/sing-mode.js';
 import { wavDurationSec } from '../src/llm/audio-out.js';
 import { segmentsToText } from '../src/onebot/normalize.js';
 import { makeFixture } from './helpers/chat-fixture.js';
 
-/** 包一层 SingingResult，测试里只关心 audio */
-function sung(audio: Buffer, keptBacking = false): { audio: Buffer; keptBacking: boolean; backingRatio: number } {
-  return { audio, keptBacking, backingRatio: keptBacking ? 2.3 : 0 };
+/** 包一层 SingingResult，测试里只关心 audio 和配乐去向 */
+function sung(
+  audio: Buffer,
+  keptBacking = false,
+  splitNote: 'ok' | 'dry' | 'failed' | 'unavailable' = keptBacking ? 'ok' : 'dry',
+): { audio: Buffer; keptBacking: boolean; backingRatio: number; splitNote: 'ok' | 'dry' | 'failed' | 'unavailable' } {
+  return { audio, keptBacking, backingRatio: keptBacking ? 2.3 : 0, splitNote };
 }
 
 /** 造一段指定秒数的 16bit 单声道 wav（静音），用来喂时长判断 */function makeWav(seconds: number, sr = 44100): Buffer {
@@ -394,18 +399,20 @@ function ctxOf(segments: Array<{ type: string; data: Record<string, unknown> }>,
 }
 
 /** 建一个带点歌本的 handler，并返回捕获到的转换入参 */
-function songSetup(mp3: string) {
+function songSetup(mp3: string, reply: { keptBacking?: boolean; splitNote?: 'ok' | 'dry' | 'failed' | 'unavailable' } = {}) {
   const f = makeFixture({ name: 'song-book', expectedProvider: 'default' }, 'private:1');
   const songsDir = path.join(path.dirname(mp3), 'songs');
   f.cfg.trigger.commandPermissions.sing = 'all';
-  const captured: { source?: Buffer; ext?: string } = {};
+  const captured: { source?: Buffer; ext?: string; keepBacking?: boolean; semitones?: number } = {};
   const singing = {
     status: () => ({ ok: true }),
     referenceFor: () => 'voices/test-ref.wav',
-    convert: async (req: { source: Buffer; ext?: string }) => {
+    convert: async (req: { source: Buffer; ext?: string; keepBacking?: boolean; semitones?: number }) => {
       captured.source = req.source;
       captured.ext = req.ext;
-      return sung(makeWav(2));
+      captured.keepBacking = req.keepBacking;
+      captured.semitones = req.semitones;
+      return sung(makeWav(2), reply.keptBacking ?? false, reply.splitNote);
     },
   };
   const handler = new CommandHandler(
@@ -558,6 +565,149 @@ test('起名时找不到音频就明说，不会静默存个空壳', async () =>
     assert.match(String(res.reply), /没找到|先把/, `应说明缺音频，实际：${res.reply}`);
     const n = f.store.db.prepare('SELECT COUNT(*) AS c FROM songs').get() as { c: number };
     assert.equal(Number(n.c), 0, '没音频就不该写进点歌本');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    f.store.close();
+  }
+});
+
+// ==================== 纯人声 / 带配乐 ====================
+
+test('parseSingMode：认出输出方式，并把关键词从文本里摘干净', () => {
+  const cases: Array<[string, 'vocal' | 'backing' | null, string]> = [
+    ['纯人声', 'vocal', ''],
+    ['带配乐', 'backing', ''],
+    ['唱雨爱 纯人声', 'vocal', '唱雨爱'],
+    ['纯人声唱雨爱', 'vocal', '唱雨爱'],
+    ['唱《雨爱》带配乐', 'backing', '唱《雨爱》'],
+    // 「不要伴奏」里含「要伴奏」，必须先认前者
+    ['+3 不要伴奏', 'vocal', '+3'],
+    ['唱雨爱', null, '唱雨爱'],
+    ['', null, ''],
+  ];
+  for (const [input, mode, rest] of cases) {
+    const got = parseSingMode(input);
+    assert.equal(got.mode, mode, `「${input}」的 mode 应为 ${mode}`);
+    assert.equal(got.rest, rest, `「${input}」摘掉关键词后应是「${rest}」`);
+  }
+});
+
+test('/sing 纯人声 传 keepBacking=false；不写就默认保留伴奏', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqagent-mode-'));
+  const mp3 = path.join(dir, 'yuai.mp3');
+  fs.writeFileSync(mp3, Buffer.from('ID3-yuai'));
+  const { f, handler, api, captured } = songSetup(mp3, { splitNote: 'ok' });
+  try {
+    f.store.addMessage({
+      scope: 'private:1', userId: 1, role: 'user', content: '[文件:yuai.mp3]',
+      messageId: 930001,
+      rawSegments: JSON.stringify([{ type: 'file', data: { file: mp3, name: 'yuai.mp3', file_id: 'fid-m' } }]),
+    });
+
+    const vocal = await handler.tryHandle('/sing 纯人声', ctxOf([{ type: 'text', data: { text: '/sing 纯人声' } }], api));
+    assert.equal(vocal.handled, true);
+    assert.equal(captured.keepBacking, false, '纯人声要显式关掉伴奏');
+    assert.ok((vocal as { audio?: unknown }).audio);
+    assert.match(String(vocal.reply), /配乐已去掉|纯人声/, `应说明配乐已去掉，实际：${vocal.reply}`);
+
+    // 不写关键词 = 老行为，保留伴奏
+    const dflt = await handler.tryHandle('/sing', ctxOf([{ type: 'text', data: { text: '/sing' } }], api));
+    assert.equal(captured.keepBacking, true, '不指定时默认保留伴奏');
+
+    // 显式要配乐也一样
+    const backing = await handler.tryHandle('/sing 带配乐', ctxOf([{ type: 'text', data: { text: '/sing 带配乐' } }], api));
+    assert.equal(captured.keepBacking, true);
+    assert.ok((backing as { audio?: unknown }).audio);
+    assert.ok((dflt as { audio?: unknown }).audio);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    f.store.close();
+  }
+});
+
+test('移调和输出方式可以同时给：/sing +3 纯人声', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqagent-mode-'));
+  const mp3 = path.join(dir, 'a.mp3');
+  fs.writeFileSync(mp3, Buffer.from('ID3-a'));
+  const { f, handler, api, captured } = songSetup(mp3, { splitNote: 'ok' });
+  try {
+    f.store.addMessage({
+      scope: 'private:1', userId: 1, role: 'user', content: '[文件:a.mp3]',
+      messageId: 930002,
+      rawSegments: JSON.stringify([{ type: 'file', data: { file: mp3, name: 'a.mp3', file_id: 'fid-m2' } }]),
+    });
+    const res = await handler.tryHandle('/sing +3 纯人声', ctxOf([{ type: 'text', data: { text: '/sing +3 纯人声' } }], api));
+    assert.equal(captured.semitones, 3, '移调不该被输出方式挤掉');
+    assert.equal(captured.keepBacking, false);
+    assert.match(String(res.reply), /\+3/, '回复里要提到移调');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    f.store.close();
+  }
+});
+
+test('点歌本路径也认输出方式，且歌名不会被关键词污染', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqagent-mode-'));
+  const mp3 = path.join(dir, 'yuai.mp3');
+  fs.writeFileSync(mp3, Buffer.from('ID3-yuai'));
+  const { f, handler, api, captured } = songSetup(mp3, { splitNote: 'ok' });
+  try {
+    f.store.addMessage({
+      scope: 'private:1', userId: 1, role: 'user', content: '[文件:yuai.mp3]',
+      messageId: 930003,
+      rawSegments: JSON.stringify([{ type: 'file', data: { file: mp3, name: 'yuai.mp3', file_id: 'fid-m3' } }]),
+    });
+    await handler.tryHandle('这首叫雨爱司凤版', ctxOf([{ type: 'text', data: { text: '这首叫雨爱司凤版' } }], api));
+
+    // 名字后面跟了「纯人声」，不能被当成歌名的一部分去查
+    const res = await handler.tryHandle('唱雨爱司凤版 纯人声', ctxOf([{ type: 'text', data: { text: '唱雨爱司凤版 纯人声' } }], api));
+    assert.equal(res.handled, true);
+    assert.ok((res as { audio?: unknown }).audio, `应直接开唱，实际：${res.reply}`);
+    assert.equal(captured.keepBacking, false, '说了纯人声就要按纯人声唱');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    f.store.close();
+  }
+});
+
+test('模糊确认之后仍然按用户要的输出方式唱', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqagent-mode-'));
+  const mp3 = path.join(dir, 'yuai.mp3');
+  fs.writeFileSync(mp3, Buffer.from('ID3-yuai'));
+  const { f, handler, api, captured } = songSetup(mp3, { splitNote: 'ok' });
+  try {
+    f.store.addMessage({
+      scope: 'private:1', userId: 1, role: 'user', content: '[文件:yuai.mp3]',
+      messageId: 930004,
+      rawSegments: JSON.stringify([{ type: 'file', data: { file: mp3, name: 'yuai.mp3', file_id: 'fid-m4' } }]),
+    });
+    await handler.tryHandle('这首叫雨爱司凤版', ctxOf([{ type: 'text', data: { text: '这首叫雨爱司凤版' } }], api));
+
+    const ask = await handler.tryHandle('唱雨爱 纯人声', ctxOf([{ type: 'text', data: { text: '唱雨爱 纯人声' } }], api));
+    assert.match(String(ask.reply), /你是说《雨爱司凤版》/, `应先确认，实际：${ask.reply}`);
+
+    const yes = await handler.tryHandle('对', ctxOf([{ type: 'text', data: { text: '对' } }], api));
+    assert.ok((yes as { audio?: unknown }).audio, '确认后应开唱');
+    assert.equal(captured.keepBacking, false, '确认之后不能把「纯人声」丢掉');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    f.store.close();
+  }
+});
+
+test('分离失败时如实说明，不假装伴奏已经去掉', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqagent-mode-'));
+  const mp3 = path.join(dir, 'a.mp3');
+  fs.writeFileSync(mp3, Buffer.from('ID3-a'));
+  const { f, handler, api } = songSetup(mp3, { splitNote: 'failed' });
+  try {
+    f.store.addMessage({
+      scope: 'private:1', userId: 1, role: 'user', content: '[文件:a.mp3]',
+      messageId: 930005,
+      rawSegments: JSON.stringify([{ type: 'file', data: { file: mp3, name: 'a.mp3', file_id: 'fid-m5' } }]),
+    });
+    const res = await handler.tryHandle('/sing 纯人声', ctxOf([{ type: 'text', data: { text: '/sing 纯人声' } }], api));
+    assert.match(String(res.reply), /没能分离|还带着/, `应说明伴奏没去掉，实际：${res.reply}`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
     f.store.close();

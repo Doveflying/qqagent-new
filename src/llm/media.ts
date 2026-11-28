@@ -46,7 +46,7 @@ export async function readSource(source: string, opts: MediaOptions): Promise<Bu
     const root = await fs.realpath(path.resolve(dir)).catch(() => ''); if (!root) continue;
     const relative = path.relative(root, target); if (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) allowed = true;
   }
-  if (!allowed) throw new Error('图片路径不在允许的媒体目录');
+  if (!allowed) throw new Error(`图片路径不在允许的媒体目录：${target}`);
   const handle = await fs.open(target, 'r');
   try { const info = await handle.stat(); if (!info.isFile() || info.size > max) throw new Error('本地图片超过上限或不是文件');
     const buffer = Buffer.alloc(max + 1); const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
@@ -60,7 +60,12 @@ export async function loadMedia(file: string, url: string, opts: MediaOptions): 
   try {
     opts.signal?.throwIfAborted(); let bytes: Buffer | undefined;
     const sourceFailures: Record<string, unknown>[] = [];
-    for (const source of [file.startsWith('base64://') ? file : '', url, file].filter(Boolean)) {
+    // NapCat 的图片段里 file 常常只是个裸文件名（"25A6...jpg"），
+    // 拿它 path.resolve 会落到进程工作目录，必然 ENOENT，还会在日志里留下一串
+    // 看着吓人的报错。没有目录分隔符就不当路径试，直接交给 get_image 回退。
+    const looksLikePath = (s: string) => /[\\/]/.test(s) || /^[a-zA-Z]:/.test(s);
+    const candidates = [file.startsWith('base64://') ? file : '', url, looksLikePath(file) ? file : ''].filter(Boolean);
+    for (const source of candidates) {
       try { bytes = await readSource(source, opts); break; } catch (error) {
         sourceFailures.push({sourceType:/^https?:/i.test(source)?'url':source.startsWith('base64://')?'base64':'local',...errorDetails(error)});
         getLogger('media').debug({phase:'read-source',sourceType:/^https?:/i.test(source)?'url':source.startsWith('base64://')?'base64':'local',
@@ -79,7 +84,15 @@ export async function loadMedia(file: string, url: string, opts: MediaOptions): 
       }
     }
     if (!bytes) {
-      getLogger('media').warn({phase:'load-media',sourceFailures,timeoutMs:opts.timeoutMs??15000}, '所有图片来源读取失败');
+      // 把原始 file / url / 白名单一起打出来。只打 error 的话，
+      // 「图片路径不在允许的媒体目录」根本看不出是哪个目录没配、文件在哪。
+      getLogger('media').warn({
+        phase: 'load-media', sourceFailures,
+        file: file.slice(0, 160),
+        url: url.slice(0, 160),
+        allowedDirs: opts.allowedDirs,
+        timeoutMs: opts.timeoutMs ?? 15000,
+      }, '所有图片来源读取失败');
       throw new Error('无法获取图片，URL 失效或路径不被允许');
     }
     if (!bytes.length || bytes.length > (opts.maxBytes ?? 8 * 1024 * 1024)) throw new Error('图片为空或超过字节上限');

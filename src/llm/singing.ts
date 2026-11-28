@@ -68,7 +68,9 @@ export interface SingingRequest {
    *
    * Seed-VC 只重建"一个人的嗓音"，整轨里的鼓、贝斯、和弦会被丢掉，
    * 所以带伴奏的歌必须先分离人声、只转换人声、再混回去。
-   * 关掉就是老行为：把整段音频当嗓音硬转。
+   *
+   * 关掉 = 只要纯人声。注意**仍然要分离**：直接转整轨，输出里会带着
+   * 被 Seed-VC 揉糊的乐器残留，既不是纯人声也不是原伴奏，最难听。
    */
   keepBacking?: boolean;
   signal?: AbortSignal;
@@ -81,6 +83,19 @@ export interface SingingResult {
   keptBacking: boolean;
   /** 伴奏/人声响度比，排障用；未分离时为 0 */
   backingRatio: number;
+  /**
+   * 分离这一步的结局，决定回复怎么说。
+   *
+   *   ok          分离成功，输入确实带伴奏
+   *   dry         分离成功但伴奏轨几乎为空 —— 输入本来就是干声
+   *   failed      想分离但失败了（OOM/权重缺失），退回直接转换
+   *   unavailable 没装 demucs，压根没法分离
+   *
+   * 需要这个字段是因为「纯人声」和「带配乐」两种请求下，
+   * 同一个 keptBacking=false 可能意味着完全不同的三件事，
+   * 不区分就只能说一句含糊的"唱完了"。
+   */
+  splitNote: 'ok' | 'dry' | 'failed' | 'unavailable';
 }
 
 /** svc_split.py 的输出 */
@@ -197,28 +212,39 @@ export class SingingService {
       await fsp.mkdir(outDir, { recursive: true });
       const started = Date.now();
 
-      // 1) 先分离。带伴奏的歌只有把「人声」这一轨拿去转换，配乐才留得住。
+      // 1) 先分离。两种输出都得先分：
+      //    - 带配乐：只有拿人声轨去转换，配乐才留得住
+      //    - 纯人声：直接转整轨，输出会带着被 Seed-VC 揉糊的乐器残留，
+      //      既不是纯人声也不是原伴奏，是最难听的中间态
       //    干声分离出来的伴奏轨几乎是空的（instRatio 很小），这时直接用原音频转换，
       //    免得白白引入分离伪影。
+      const wantBacking = req.keepBacking !== false;
       let convertFrom = src;
       let split: SplitResult | null = null;
-      if (req.keepBacking !== false && this.canSplit()) {
+      let splitNote: SingingResult['splitNote'] = 'unavailable';
+      if (this.canSplit()) {
         try {
           split = await this.split(src, path.join(dir, 'stems'), req.signal);
-          if (split.instRatio >= MIN_BACKING_RATIO) convertFrom = split.vocals;
-          else split = null; // 基本是干声，别多此一举
+          if (split.instRatio >= MIN_BACKING_RATIO) {
+            convertFrom = split.vocals;
+            splitNote = 'ok';
+          } else {
+            split = null; // 基本是干声，别多此一举
+            splitNote = 'dry';
+          }
         } catch (e) {
           // 分离失败不该让整件事失败：退回直接转换，只是配乐会丢
           this.log.warn({ err: (e as Error).message }, '人声分离失败，改为直接转换');
           split = null;
+          splitNote = 'failed';
         }
       }
 
       // 2) 转换。时长已知（分离给过 seconds），据此估超时
       const vocal = await this.convertOne(convertFrom, reference, outDir, req, split?.seconds ?? 0);
 
-      // 3) 混回伴奏。响度按原人声轨对齐，保住原本的人声/伴奏比例。
-      if (split) {
+      // 3) 带配乐才混回。响度按原人声轨对齐，保住原本的人声/伴奏比例。
+      if (split && wantBacking) {
         const mixed = await this.mix(vocal, split, dir, req.signal);
         this.log.info(
           {
@@ -231,7 +257,7 @@ export class SingingService {
           '🎤 唱歌转换完成（保留伴奏）',
         );
         this.lastError = null;
-        return { audio: mixed, keptBacking: true, backingRatio: split.instRatio };
+        return { audio: mixed, keptBacking: true, backingRatio: split.instRatio, splitNote };
       }
 
       this.log.info(
@@ -240,11 +266,13 @@ export class SingingService {
           steps: req.steps ?? 30,
           ms: Date.now() - started,
           kb: Math.round(vocal.length / 1024),
+          split: splitNote,
+          backing: Number((split?.instRatio ?? 0).toFixed(2)),
         },
-        '🎤 唱歌转换完成',
+        wantBacking ? '🎤 唱歌转换完成' : '🎤 唱歌转换完成（纯人声）',
       );
       this.lastError = null;
-      return { audio: vocal, keptBacking: false, backingRatio: 0 };
+      return { audio: vocal, keptBacking: false, backingRatio: split?.instRatio ?? 0, splitNote };
     } catch (e) {
       this.lastError = (e as Error).message;
       throw e;

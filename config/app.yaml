@@ -63,7 +63,23 @@ trigger:
   admins: [2731758714] # 管理员 QQ，如 [123456789]；可使用管理类命令
   commandAdminOnly: true # true = 只有管理员能用命令
   personaAdminOnly: true # true = 只有管理员能切换人格
-  commandPermissions: {}
+  commandPermissions:
+    help: admin
+    persona: admin
+    personas: admin
+    memory: admin
+    forget: admin
+    emotion: admin
+    new: admin
+    topics: admin
+    stats: admin
+    remind: admin
+    reminders: admin
+    cancelremind: admin
+    daily: admin
+    voice: admin
+    lang: admin
+    sing: all
 
 # ------------------------------------------------------------
 # 人格作用范围：按会话（私聊 / 每个群）分别设置
@@ -270,7 +286,7 @@ sticker:
 # ------------------------------------------------------------
 server:
   enabled: true
-  host: "127.0.0.1"
+  host: "0.0.0.0"
   port: 3081
   authToken: "" # 留空则仅本机可访问、不校验
 speech:
@@ -283,10 +299,26 @@ speech:
     instructionsField: ""
     maxChars: 800
     format: wav
-  # OneBot 取回来的音频/图片是本地路径，必须在这里才能被读取。
-  # NapCat 把收到的文件放在 "Tencent Files/NapCat/temp"，语音在 cache/records。
+  # 语音（ASR 转写）能读的本地目录。
+  # NapCat 转出来的 wav 在 cache/records，收到的文件在 "Tencent Files/NapCat/temp"。
   # 本机特有的路径放 config/app.local.yaml（已 gitignore），别写进这里，
   # 否则会把你的用户名带进仓库，对别人也没用。
   allowedDirs:
     - "C:/napcat/cache"
     - "C:/napcat/cache/records"
+
+# ------------------------------------------------------------
+# 图片 / 视频
+#
+# ⚠️ 注意 allowedDirs 是**图片专用**的，和上面的 speech.allowedDirs 不是一份。
+# 图片有两个来源，缺一不可：
+#   1. OneBot 段里的 url（QQ 的 CDN 直链）—— 会过期，实测出现过整批 400
+#   2. get_image 回退给的本地路径 —— 在 "Tencent Files/<QQ号>/nt_qq/nt_data" 下
+# 只配 1 不配 2 的话，链接一失效就完全看不了图，而且日志只会说
+# 「图片路径不在允许的媒体目录」，很难联想到是这里没配。
+# 本机路径同样写到 config/app.local.yaml，别写进这里。
+# ------------------------------------------------------------
+media:
+  allowedDirs:
+    - "runtime/media"
+    - "config/stickers"

@@ -18,8 +18,8 @@
   "replyComments": {
     "enabled": true,
     "watch": [],
-    "perDay": 5,
-    "minGapMinutes": 10,
+    "perDay": 8,
+    "minGapMinutes": 4,
     "maxAgeHours": 24,
     "scanPosts": 5
   },

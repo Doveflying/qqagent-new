@@ -193,9 +193,24 @@ function stripTags(html) {
 }
 
 /**
+ * 「她这条回复是不是在回这条评论」的时间上界。
+ *
+ * 只靠时间戳推断"她回过谁"天生不严密：评论列表是平的，她的回复只是排在后面的一条。
+ * 所以必须加一个上界 —— **她的回复要出现在这条评论之后的不久**，才算回它。
+ *
+ * 线上真实踩到的坑：一刹那 10:48:33 和 10:48:44 连着发了两条，她 9.4 小时后的
+ * 20:14:09 才回（回的是第一条）。没有上界时，第二条也满足"她在这条之后发过言、
+ * 且中间没有别人的评论"，被永久标成已回过 —— 表现出来就是「一拨人同时评论，
+ * 只有一个人收到回复」。
+ *
+ * 20 分钟足够覆盖"回完这条紧接着回下一条"的正常节奏，又远小于隔几小时才回的情况。
+ */
+const ANSWER_WINDOW_MS = 20 * 60_000;
+
+/**
  * 这条评论是否已经被她回过。
  *
- * 判据：她在这条评论之后、**下一条别人的评论之前**发过言。
+ * 判据：她在这条评论之后、**下一条别人的评论之前**、且在 ANSWER_WINDOW_MS 之内发过言。
  *
  * 不能只写「她在这条之后发过言」——她回了 B 之后，时间上晚于 A 的回复
  * 会让 A 也判成「已回过」，A 就永远等不到回复了。加了「下一条他人评论」
@@ -207,8 +222,13 @@ export function alreadyAnswered(comments, c, selfId) {
     if (o.uin === selfId || o.createdAt <= c.createdAt) continue;
     if (nextOtherAt == null || o.createdAt < nextOtherAt) nextOtherAt = o.createdAt;
   }
+  const upper = nextOtherAt == null ? Infinity : nextOtherAt;
   return comments.some(
-    (o) => o.uin === selfId && o.createdAt > c.createdAt && (nextOtherAt == null || o.createdAt < nextOtherAt),
+    (o) =>
+      o.uin === selfId &&
+      o.createdAt > c.createdAt &&
+      o.createdAt - c.createdAt <= ANSWER_WINDOW_MS &&
+      o.createdAt < upper,
   );
 }
 
@@ -628,18 +648,22 @@ async function main() {
             (t) => String(t).replace(/\s+/g, '') === String(c.content).replace(/\s+/g, ''),
           );
           if (EXPLAIN) {
+            // 区分「记录说回过」和「推断说回过」——这两者出问题的后果完全不同，
+            // 混在一起就查不出「为什么某个人一直收不到回复」。
             const what = isSelf ? '跳过（她自己的）'
-              : answered ? '跳过（已回过）'
-                : already ? '跳过（已回过）'
+              : already ? '跳过（已回过·有记录）'
+                : answered ? '跳过（已回过·推断）'
                   : !inList ? '跳过（不在名单）'
                     : tooOld ? '跳过（超出时间窗）'
                       : echoesSelf ? '跳过（和她刚说的一样）'
                         : '会回复';
-            log(`  ${what} ← ${isSelf ? '[她自己]' : c.name || c.uin} @${new Date(c.createdAt).toLocaleString('zh-CN')}：${String(c.content).slice(0, 18)}`);
+            log(`  ${what} ← ${isSelf ? '[她自己]' : c.name || c.uin}(${c.uin}) @${new Date(c.createdAt).toLocaleString('zh-CN')}：${String(c.content).slice(0, 18)}`);
             continue;
           }
           if (isSelf) continue;                                     // 自己的评论不回
-          if (answered) { state.replySeen[key] = true; continue; }  // 已经回过
+          // 推断出来的「已回过」不写进状态：推断本身可能错，一旦落盘就是永久跳过，
+          // 而正确的做法是每轮按同样的规则重新推一遍，错了下轮还能自己纠正。
+          if (answered) continue;
           if (!inList) continue;                                    // 填了名单才过滤
           if (already) continue;
           if (echoesSelf) { state.replySeen[key] = true; continue; }

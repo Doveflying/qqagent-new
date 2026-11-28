@@ -4,8 +4,25 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import {Writable} from 'node:stream';
 import pino, { type Logger } from 'pino';
+
+const req = createRequire(import.meta.url);
+
+/**
+ * pino-pretty 只是开发时给控制台上色的 devDependency，打包版不带。
+ * 不探测就直接 pino.transport 会抛「unable to determine transport target」，
+ * 整个后端连第一条日志都打不出来就死了。缺了就退回 JSON。
+ */
+function canUsePretty(): boolean {
+  try {
+    req.resolve('pino-pretty');
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 let fileStream: Writable | undefined;
 let rootLogger: Logger | null = null;
@@ -33,7 +50,7 @@ export function initLogger(opts: LoggerInitOptions): Logger {
     { level: opts.level as pino.Level, stream: fileDestination },
   ];
 
-  if (opts.pretty) {
+  if (opts.pretty && canUsePretty()) {
     streams.push({
       level: opts.level as pino.Level,
       stream: pino.transport({
