@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#f2f3f5" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+<meta name="apple-mobile-web-app-title" content="Companion" />
+<meta name="format-detection" content="telephone=no" />
+<title>Companion</title>
+<link rel="manifest" href="manifest.webmanifest" />
+<link rel="apple-touch-icon" href="apple-touch-icon.png" />
+<link rel="icon" href="favicon.png" type="image/png" sizes="64x64" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<div class="app" id="app">
+
+  <!-- ============ 顶部 ============ -->
+  <header class="topbar" id="topbar">
+    <div class="topbar-title" id="topTitle">消息</div>
+    <div class="topbar-actions">
+      <button class="icon-btn" id="btnTopAction" title="人设" aria-label="人设">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- ============ 四个主页 ============ -->
+  <main class="pages" id="pages">
+
+    <section class="page" data-page="chats">
+      <div class="searchbar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+        <input id="searchInput" type="search" placeholder="搜索好友" autocomplete="off" />
+      </div>
+      <div class="list" id="chatList"></div>
+    </section>
+
+    <section class="page" data-page="contacts" hidden>
+      <div class="searchbar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+        <input id="searchContact" type="search" placeholder="搜索联系人" autocomplete="off" />
+      </div>
+      <div class="list" id="contactList"></div>
+    </section>
+
+    <section class="page" data-page="space" hidden>
+      <div class="list" id="momentList"></div>
+    </section>
+
+    <section class="page" data-page="me" hidden>
+      <div class="list" id="meList"></div>
+    </section>
+
+  </main>
+
+  <!-- ============ 底部 tab ============ -->
+  <nav class="tabbar" id="tabbar">
+    <button class="tab active" data-tab="chats">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5.6h16v10.2H10.6L6.2 19.5v-3.7H4z"/></svg>
+      <span>消息</span>
+      <i class="dot" id="tabDotChats" hidden></i>
+    </button>
+    <button class="tab" data-tab="contacts">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="9" r="3.2"/><path d="M5.5 20c0-3.5 2.9-5.8 6.5-5.8s6.5 2.3 6.5 5.8"/></svg>
+      <span>联系人</span>
+    </button>
+    <button class="tab" data-tab="space">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><ellipse cx="12" cy="12" rx="8.5" ry="3.4"/><path d="M12 3.5c2.2 2.3 2.2 14.7 0 17"/></svg>
+      <span>空间</span>
+      <i class="dot" id="tabDotSpace" hidden></i>
+    </button>
+    <button class="tab" data-tab="me">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8.5" r="3.6"/><path d="M4.8 20c.6-3.9 3.6-6.2 7.2-6.2s6.6 2.3 7.2 6.2"/></svg>
+      <span>我</span>
+    </button>
+  </nav>
+
+  <!-- ============ 聊天页（全屏滑入） ============ -->
+  <section class="chatpage" id="chatPage" aria-hidden="true">
+    <header class="chat-head">
+      <button class="back-btn" id="btnBack" aria-label="返回">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M15 5l-7 7 7 7"/></svg>
+      </button>
+      <div class="chat-title" id="chatTitle">
+        <div class="chat-name" id="chatName">—</div>
+        <div class="chat-sub" id="chatSub"></div>
+      </div>
+      <button class="icon-btn" id="btnChatMore" aria-label="更多">
+        <svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5.5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="18.5" cy="12" r="1.8"/></svg>
+      </button>
+    </header>
+
+    <div class="msgs" id="msgs"></div>
+
+    <!-- 输入区 -->
+    <div class="composer" id="composer">
+      <button class="icon-btn" id="btnSticker" aria-label="表情">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8.6"/><circle cx="9" cy="10" r=".9" fill="currentColor"/><circle cx="15" cy="10" r=".9" fill="currentColor"/><path d="M8.6 14.2c1 1.3 2.2 1.9 3.4 1.9s2.4-.6 3.4-1.9"/></svg>
+      </button>
+      <textarea id="input" rows="1" placeholder="说点什么…" enterkeyhint="send"></textarea>
+      <button class="icon-btn" id="btnPlus" aria-label="更多">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button class="icon-btn" id="btnVoice" aria-label="语音">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="9" y="3.4" width="6" height="10.2" rx="3"/><path d="M5.6 11.4a6.4 6.4 0 0 0 12.8 0M12 17.8V21M9.2 21h5.6"/></svg>
+      </button>
+      <button class="send-btn" id="btnSend">发送</button>
+    </div>
+
+    <!-- 贴纸面板 -->
+    <div class="panel" id="panelSticker" hidden></div>
+    <!-- 更多面板 -->
+    <div class="panel plus" id="panelPlus" hidden>
+      <button class="plus-item" id="btnAlbum">
+        <span class="plus-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M4 16l4.6-4.4L13 16l2.6-2.4 4.4 4"/><circle cx="9" cy="9.4" r="1.3"/></svg></span>
+        相册
+      </button>
+      <button class="plus-item" id="btnCamera">
+        <span class="plus-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 8.5h3l1.4-2h7.2L17 8.5h3v10H4z"/><circle cx="12" cy="13" r="3.2"/></svg></span>
+        拍照
+      </button>
+      <button class="plus-item" id="btnSpeakNow">
+        <span class="plus-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 10v4h3l4 3.5v-11L7 10z"/><path d="M15 9.6a3.6 3.6 0 0 1 0 4.8"/></svg></span>
+        让她说一句
+      </button>
+    </div>
+    <!-- 录音状态条 -->
+    <div class="rec-bar" id="recBar" hidden>
+      <span class="rec-dot"></span>
+      <span class="rec-time" id="recTime">0.0"</span>
+      <span class="rec-hint">再点一次麦克风结束</span>
+    </div>
+    <input type="file" id="fileInput" accept="image/*" multiple hidden />
+    <input type="file" id="cameraInput" accept="image/*" capture="environment" hidden />
+    <input type="file" id="avatarInput" accept="image/*" hidden />
+  </section>
+
+  <!-- ============ 底部弹层 ============ -->
+  <div class="sheet-mask" id="sheetMask" hidden>
+    <div class="sheet" id="sheet"></div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+  <div class="banner" id="banner" hidden></div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
