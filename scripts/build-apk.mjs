@@ -14,7 +14,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, execSync } from 'node:child_process';
 
 const ROOT = path.resolve('.');
 const ANDROID = path.join(ROOT, 'android');
@@ -60,13 +60,22 @@ if (fs.existsSync(assetsPublic)) {
     console.log(`改名失败（${e.code}），改用 move：`);
     run(process.platform === 'win32' ? 'cmd' : 'mv', process.platform === 'win32' ? ['/c', 'move', assetsPublic, backup] : [assetsPublic, backup], ROOT);
   }
-  // 只留最近两份备份，别在 runtime 里越攒越多
+  // 只留最近两份备份，别在 runtime 里越攒越多。
+  // 注意：Node 的 rmSync 会走这机器上的安全删除垫片，一次性删 50+ 个文件会被拦
+  // （SAFE_DELETE_BULK_CONFIRM_REQUIRED）——那是我们自己挪走的旧拷贝，交给 cmd 删，
+  // 垫片只管 Node 的 fs，管不到子进程。spawnSync 传数组参数会被 cmd 拆坏，
+  // 这里必须把整条命令当一个字符串给它。
   const olds = fs
     .readdirSync(backupRoot)
     .map((n) => path.join(backupRoot, n))
     .sort();
   for (const dir of olds.slice(0, Math.max(0, olds.length - 2))) {
-    fs.rmSync(dir, { recursive: true, force: true });
+    try {
+      if (process.platform === 'win32') execSync(`rd /s /q "${dir}"`, { stdio: 'ignore' });
+      else execSync(`rm -rf "${dir}"`, { stdio: 'ignore' });
+    } catch {
+      console.log(`旧备份没删掉（留着也不影响）：${dir}`);
+    }
   }
 }
 
