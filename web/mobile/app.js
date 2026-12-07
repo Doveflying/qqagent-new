@@ -450,10 +450,13 @@ function messageHtml(m, ch) {
   const sticker = m.stickerFile
     ? `<div class="bubble sticker-bubble"><img src="/stickers/${encodeURIComponent(m.stickerFile)}" alt="" /></div>`
     : '';
+  // 语音条：宽度跟着时长走（QQ 也这样），时长写右侧
+  const sec = Math.max(1, Math.round(m.audioSeconds || 1));
+  const voiceW = Math.min(206, 78 + sec * 6);
   const voice = m.audioPath
-    ? `<div class="bubble voice-bubble" data-voice="${esc(m.audioPath)}" style="min-width:96px">
-         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" style="width:16px;height:16px;vertical-align:-3px"><path d="M4 10v4h3l4 3.5v-11L7 10z"/><path d="M15 9.6a3.6 3.6 0 0 1 0 4.8"/></svg>
-         <span style="margin-left:6px">${Math.max(1, Math.round(m.audioSeconds || 1))}"</span>
+    ? `<div class="bubble voice-bubble" data-voice="${esc(m.audioPath)}" data-voice-mid="${m.id}" style="min-width:${voiceW}px">
+         <svg viewBox="0 0 24 24" fill="currentColor" style="width:15px;height:15px;vertical-align:-3px"><path d="M8 5.5v13l11-6.5z"/></svg>
+         <span style="margin-left:7px">${sec}"</span>
        </div>`
     : '';
   const imgHtml = imgs.length
@@ -461,20 +464,23 @@ function messageHtml(m, ch) {
         .map((p) => `<img class="msg-img" src="${esc(p)}" alt="" loading="lazy" />`)
         .join('')}</div>${m.imageDesc ? `<div class="img-desc">${esc(m.imageDesc)}</div>` : ''}</div>`
     : '';
-  const text =
-    sticker || voice
-      ? m.content && !m.stickerFile
-        ? `<div class="bubble transcript">${esc(m.content)}</div>`
-        : ''
-      : m.content
-        ? `<div class="bubble">${esc(m.content)}</div>`
-        : '';
+  // 她的语音默认只给一条语音，文字收起来（QQ 也是点了才给看）；自己发的保留转写，方便确认识别对不对
+  const hasTranscript = Boolean(voice && m.content && !m.stickerFile);
+  const text = hasTranscript
+    ? `<div class="bubble transcript"${me ? '' : ` hidden data-trtext="${m.id}"`}>${esc(m.content)}</div>`
+    : !sticker && !voice && m.content
+      ? `<div class="bubble">${esc(m.content)}</div>`
+      : '';
+  const trBtn =
+    hasTranscript && !me
+      ? `<button class="link-mini" data-transcript="${m.id}">转文字</button>`
+      : '';
 
   const canSpeak = ch?.tts ? ch.tts.ready : state.speech.tts;
   const speak =
-    !me && !m.stickerFile && m.content && m.id > 0
+    !me && !m.stickerFile && !m.audioPath && m.content && m.id > 0
       ? `<button class="speak-btn${canSpeak ? '' : ' off'}" data-speak="${m.id}" title="${esc(
-          canSpeak ? '用她的声音读出来' : ch?.tts?.reason || '朗读暂不可用',
+          canSpeak ? '用她的声音读出来，并留在这一条上' : ch?.tts?.reason || '朗读暂不可用',
         )}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M16 9.5a4 4 0 0 1 0 5"/></svg>朗读
         </button>`
@@ -484,7 +490,7 @@ function messageHtml(m, ch) {
 
   return `<div class="row${me ? ' me' : ''}" data-mid="${m.id}">
     ${me ? '' : avatarHtml(ch)}
-    <div class="bubble-wrap">${quote}${imgHtml}${sticker}${voice}${text}${speak}${tag}</div>
+    <div class="bubble-wrap">${quote}${imgHtml}${sticker}${voice}${text}${trBtn}${speak}${tag}</div>
   </div>`;
 }
 
@@ -494,6 +500,15 @@ function wireMessages() {
   });
   $$('[data-voice]', $('#msgs')).forEach((b) => {
     b.onclick = () => playVoice(b.dataset.voice, b);
+  });
+  $$('[data-transcript]', $('#msgs')).forEach((b) => {
+    b.onclick = () => {
+      const id = b.dataset.transcript;
+      const box = $(`[data-trtext="${id}"]`);
+      if (!box) return;
+      box.hidden = !box.hidden;
+      b.textContent = box.hidden ? '转文字' : '收起文字';
+    };
   });
 }
 
@@ -604,6 +619,7 @@ async function send({ text = '', images = [], stickerFile = '', audioPath = '', 
           streamNode?.remove();
           await reloadMessages();
           scrollBottom();
+          void autoVoiceLatest();
         }
       }
     }
@@ -712,7 +728,6 @@ function hidePanels() {
 
 // ==================== 朗读 / 语音 ====================
 
-const audioCache = new Map();
 let currentAudio = null;
 let currentBtn = null;
 
@@ -727,11 +742,37 @@ function stopAudio() {
   }
 }
 
+/** 重画单条消息，不动滚动位置（整屏重画会把正在看的位置顶掉） */
+function rerenderMessage(m, ch) {
+  const row = $(`.row[data-mid="${m.id}"]`);
+  if (!row) return null;
+  const tmp = document.createElement('div');
+  tmp.innerHTML = messageHtml(m, ch).trim();
+  const next = tmp.firstElementChild;
+  if (!next) return null;
+  row.replaceWith(next);
+  wireMessages();
+  return next;
+}
+
+/**
+ * 朗读 → 语音条。
+ *
+ * 以前点一次合成一次，换个页面回来又得重跑；现在第一次合成后把音频存下来、
+ * 路径写回这条消息，之后点开就是同一条语音（QQ 的语音消息本来就是消息的一部分）。
+ */
 async function speak(messageId, btn) {
   const ch = state.current;
   if (!ch) return;
   const m = state.messages.find((x) => x.id === messageId);
   if (!m) return;
+
+  // 已经有语音了：直接放，不再合成
+  if (m.audioPath) {
+    const node = $(`.voice-bubble[data-voice-mid="${messageId}"]`);
+    if (node) playVoice(m.audioPath, node);
+    return;
+  }
   if (currentBtn === btn && currentAudio) {
     stopAudio();
     return;
@@ -740,40 +781,65 @@ async function speak(messageId, btn) {
   const canSpeak = ch.tts ? ch.tts.ready : state.speech.tts;
   if (!canSpeak) return toast(ch.tts?.reason || '朗读暂不可用');
 
-  const key = `${ch.id}:${messageId}`;
-  let url = audioCache.get(key);
+  const oldHtml = btn.innerHTML;
+  btn.disabled = true;
   btn.classList.add('playing');
-  currentBtn = btn;
+  btn.textContent = '合成中…';
   try {
-    if (!url) {
-      const res = await fetch(`/api/characters/${ch.id}/tts`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: m.content }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || '合成失败');
-      }
-      const blob = await res.blob();
-      url = URL.createObjectURL(blob);
-      audioCache.set(key, url);
-    }
-    const audio = new Audio(url);
-    currentAudio = audio;
-    audio.onended = () => {
-      btn.classList.remove('playing');
-      if (currentBtn === btn) currentBtn = null;
-    };
-    await audio.play();
+    const r = await api(`/api/messages/${messageId}/voice`, { method: 'POST' });
+    m.audioPath = r.path;
+    m.audioSeconds = r.seconds;
+    rerenderMessage(m, ch);
+    const node = $(`.voice-bubble[data-voice-mid="${messageId}"]`);
+    if (node) playVoice(r.path, node);
+    if (!r.cached) toast('语音留在这条上了，之后点开就能重听', 2400);
   } catch (e) {
+    btn.disabled = false;
     btn.classList.remove('playing');
-    currentBtn = null;
-    toast(`朗读失败：${e.message}`);
+    btn.innerHTML = oldHtml;
+    toast(`没能合成：${e.message}`, 3200);
+  }
+}
+
+/**
+ * 她刚说完的话，按设置自动变成语音条。
+ *
+ * 只有「全部」这一档才自动做；默认是手动 —— 点某条下面的「朗读」才合成，
+ * 没必要每句都跑一次 TTS（慢、也费钱）。
+ * 只处理「刚刚产生的这一条」，历史里没语音的老消息不去补，否则一进聊天就排着队合成。
+ */
+async function autoVoiceLatest() {
+  const ch = state.current;
+  if (!ch || !state.chatOpen) return;
+  if ((state.settings?.voiceAuto || 'off') !== 'all') return;
+  const canSpeak = ch.tts ? ch.tts.ready : state.speech.tts;
+  if (!canSpeak) return;
+
+  const m = [...state.messages].reverse().find((x) => x.role === 'assistant' && x.id > 0);
+  if (!m || m.audioPath || m.stickerFile || !m.content.trim()) return;
+  if (Date.now() - m.createdAt > 120_000) return;
+
+  try {
+    const r = await api(`/api/messages/${m.id}/voice`, { method: 'POST' });
+    // 合成期间可能又发了新消息、切了会话，得确认还是同一条
+    if (!state.chatOpen || state.current?.id !== ch.id) return;
+    const cur = state.messages.find((x) => x.id === m.id);
+    if (!cur || cur.audioPath) return;
+    cur.audioPath = r.path;
+    cur.audioSeconds = r.seconds;
+    rerenderMessage(cur, ch);
+  } catch {
+    /* 合成不出来就保持文字，不打扰 */
   }
 }
 
 function playVoice(path, node) {
+  // 同一条再点一下 = 暂停 / 继续，和 QQ 一致
+  if (currentBtn === node && currentAudio) {
+    if (currentAudio.paused) void currentAudio.play().catch(() => {});
+    else currentAudio.pause();
+    return;
+  }
   const url = path.startsWith('/') ? path : `/${path}`;
   stopAudio();
   currentBtn = node;
@@ -783,6 +849,11 @@ function playVoice(path, node) {
   audio.onended = () => {
     node.classList.remove('playing');
     if (currentBtn === node) currentBtn = null;
+  };
+  audio.onerror = () => {
+    node.classList.remove('playing');
+    if (currentBtn === node) currentBtn = null;
+    toast('这条语音放不出来');
   };
   void audio.play().catch((e) => toast(`放不出来：${e.message}`));
 }
@@ -1549,6 +1620,9 @@ async function renderMe() {
       <div class="cell" data-cell="tts"><span class="cell-label">朗读语言</span><span class="cell-value">${esc(
         { auto: '跟随电脑', ja: '日语', zh: '中文', en: '英语', ko: '韩语' }[s.ttsLang || 'auto'] || s.ttsLang,
       )}</span><span class="cell-arrow">›</span></div>
+      <div class="cell" data-cell="voiceAuto"><span class="cell-label">她的回复发语音</span><span class="cell-value">${esc(
+        voiceAutoLabel(s.voiceAuto),
+      )}</span><span class="cell-arrow">›</span></div>
     </div>
 
     <div class="cell-group">
@@ -1596,6 +1670,9 @@ function bubbleLabel(v) {
 }
 function levelLabel(v) {
   return { quiet: '安静', normal: '正常', active: '活跃', chatty: '话多' }[v || 'normal'] || '正常';
+}
+function voiceAutoLabel(v) {
+  return { off: '点朗读才生成', all: '每条都自动生成' }[v || 'off'] || '点朗读才生成';
 }
 
 function wireMe() {
@@ -1679,6 +1756,32 @@ function onMeCell(key) {
       row.onclick = async () => {
         await api('/api/settings', { method: 'PUT', body: JSON.stringify({ ttsLang: row.dataset.pick }) });
         state.settings.ttsLang = row.dataset.pick;
+        closeSheet();
+        renderMe();
+      };
+    });
+    return;
+  }
+  if (key === 'voiceAuto') {
+    openSheet(`<div class="sheet-head"><span>她的回复发语音</span><button data-close>关闭</button></div>
+      <div style="margin:0 -12px">
+      ${[
+        ['off', '点「朗读」才生成（推荐）'],
+        ['all', '每条回复都自动生成'],
+      ]
+        .map(
+          ([v, label]) =>
+            `<div class="cell" data-pick="${v}"><span class="cell-label">${label}</span><span class="cell-value">${
+              (s.voiceAuto || 'off') === v ? '当前' : ''
+            }</span></div>`,
+        )
+        .join('')}
+      </div>
+      <div class="field-hint">不管哪种，语音都只合成一次：它会留在那条消息上，点开就能重听，退出再进来也还在。想看她说了什么，点语音条下面的「转文字」。语音不会自己响，点一下才播。</div>`);
+    $$('[data-pick]').forEach((row) => {
+      row.onclick = async () => {
+        await api('/api/settings', { method: 'PUT', body: JSON.stringify({ voiceAuto: row.dataset.pick }) });
+        state.settings.voiceAuto = row.dataset.pick;
         closeSheet();
         renderMe();
       };

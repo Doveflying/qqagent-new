@@ -771,18 +771,72 @@ app.post('/api/characters/:id/avatar', async (c) => {
  * 云端合成失败、且 QQ 的 3910 代理恰好在跑时，才回落那条兜底链路；
  * 本地克隆合成失败不借用别人的声音，宁可明确报错。
  */
-app.post('/api/characters/:id/tts', async (c) => {
-  const ch = store.getCharacter(c.req.param('id'));
-  if (!ch) return c.json({ error: '角色不存在' }, 404);
-  const body = await c.req.json<{ text?: string; lang?: string }>().catch(() => ({}) as { text?: string; lang?: string });
-  const text = String(body.text ?? '').trim().slice(0, 300);
-  if (!text) return c.json({ error: '没有可读的内容' }, 400);
-  const lang = String(body.lang || setting('ttsLang', 'auto'));
+type SpeechRender = {
+  buf: Buffer;
+  mime: string;
+  via: string;
+  backend: string;
+  voice: string;
+  prepared: Awaited<ReturnType<typeof prepareSpeechText>>;
+};
+
+/**
+ * TTS 返回的基本都是 WAV，从 RIFF 头里能算出准确秒数；
+ * 别的格式没有解析器，按字数估（中文约每秒 4 字），只影响气泡上那个数字。
+ */
+function speechSeconds(buf: Buffer, text: string): number {
+  if (buf.length > 44 && buf.subarray(0, 4).toString() === 'RIFF') {
+    const byteRate = buf.readUInt32LE(28);
+    let off = 12;
+    while (off + 8 <= buf.length) {
+      const id = buf.subarray(off, off + 4).toString();
+      const size = buf.readUInt32LE(off + 4);
+      if (id === 'data' && byteRate > 0) {
+        // 流式合成的 wav 经常把 data 大小写成 0xFFFFFF00 这种占位值，
+        // 超出文件长度的就当「剩下全是音频」，否则算出来的秒数能到几万
+        const bytes = Math.min(size, buf.length - off - 8);
+        return Math.max(0.1, Math.round((bytes / byteRate) * 10) / 10);
+      }
+      if (size < 0 || off + 8 + size > buf.length) break;
+      off += 8 + size + (size % 2);
+    }
+  }
+  return Math.max(1, Math.round(text.length / 4));
+}
+
+/** 合成结果落盘：和录音共用 /voice/ 目录，前端拿到的就是一个能反复播的语音条 */
+function saveVoiceFile(buf: Buffer): { path: string; file: string } {
+  let ext = 'wav';
+  try {
+    ext = audioType(buf).ext;
+  } catch {
+    /* 认不出就按 wav 存，播放时再看头 */
+  }
+  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+  const name = `voice-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}.${ext}`;
+  fs.writeFileSync(path.join(UPLOAD_DIR, name), buf);
+  return { path: `/voice/${name}`, file: name };
+}
+
+/**
+ * 真正的合成：按角色挑后端，失败就抛错，调用方决定是回 400 还是留着下一条。
+ *
+ * 按角色选后端（ttsRouteFor）：
+ *   本机优先角色 + VoiceStudio 在线 → 直连 :3900 用克隆音色；
+ *   本机优先角色 + VoiceStudio 离线 → 回落「它自己的」云端复刻音色；
+ *   其它有云端复刻音色的角色 → 硅基流动 CosyVoice。
+ * 都不经过 3910 代理，代理里的「中文→日语」翻译由 Companion 自己补上。
+ * 云端合成失败、且 QQ 的 3910 代理恰好在跑时，才回落那条兜底链路；
+ * 本地克隆合成失败不借用别人的声音，宁可明确报错。
+ */
+async function renderSpeech(ch: Character, rawText: string, lang: string): Promise<SpeechRender> {
+  const text = rawText.trim().slice(0, 300);
+  if (!text) throw new Error('没有可读的内容');
 
   const probe = await speechProbe();
   const lp = await localVoices();
   const route = ttsRoute(ch, capReady(probe.tts), lp);
-  if (!route.ready) return c.json({ error: route.reason }, 400);
+  if (!route.ready) throw new Error(route.reason);
 
   const prepared = await prepareSpeechText(ttsTranslate, text, lang, 15_000);
   let finalPrepared = prepared;
@@ -794,14 +848,14 @@ app.post('/api/characters/:id/tts', async (c) => {
       buf = await synthesizeLocal(ttsCloud, prepared.text, route.voice);
     } catch (e) {
       log.warn({ ...errorDetails(e), character: ch.name, voice: route.voice }, '本机克隆音色合成失败');
-      return c.json({ error: `VoiceStudio 合成失败：${(e as Error).message}` }, 400);
+      throw new Error(`VoiceStudio 合成失败：${(e as Error).message}`);
     }
   } else {
     try {
       buf = await synthesizeCloud(ttsCloud, prepared.text, route.voice);
     } catch (cloudErr) {
       const localUp = await probeTcp('http://127.0.0.1:3910');
-      if (!localUp) return c.json({ error: `云端 TTS 失败：${(cloudErr as Error).message}` }, 400);
+      if (!localUp) throw new Error(`云端 TTS 失败：${(cloudErr as Error).message}`);
       log.warn({ ...errorDetails(cloudErr) }, '云端 TTS 失败，尝试 3910 代理回落');
       try {
         const persona = PersonaSchema.parse({
@@ -814,40 +868,96 @@ app.post('/api/characters/:id/tts', async (c) => {
         via = 'local-proxy';
         finalPrepared = { text, original: text, target: 'zh', translated: false, note: 'local-proxy' };
       } catch (proxyErr) {
-        return c.json(
-          { error: `云端与本地代理都失败了：${(cloudErr as Error).message}；${(proxyErr as Error).message}` },
-          400,
-        );
+        throw new Error(`云端与本地代理都失败了：${(cloudErr as Error).message}；${(proxyErr as Error).message}`);
       }
     }
   }
 
-  if (!buf) return c.json({ error: '语音合成失败' }, 400);
+  if (!buf) throw new Error('语音合成失败');
+  let mime = 'audio/wav';
   try {
-    const { mime } = audioType(buf);
+    mime = audioType(buf).mime;
+  } catch (e) {
+    throw new Error(`合成的音频格式不认识：${(e as Error).message}`);
+  }
+  return { buf, mime, via, backend: route.backend, voice: route.voice, prepared: finalPrepared };
+}
+
+app.post('/api/characters/:id/tts', async (c) => {
+  const ch = store.getCharacter(c.req.param('id'));
+  if (!ch) return c.json({ error: '角色不存在' }, 404);
+  const body = await c.req.json<{ text?: string; lang?: string }>().catch(() => ({}) as { text?: string; lang?: string });
+  const text = String(body.text ?? '').trim();
+  if (!text) return c.json({ error: '没有可读的内容' }, 400);
+  const lang = String(body.lang || setting('ttsLang', 'auto'));
+
+  try {
+    const r = await renderSpeech(ch, text, lang);
     log.info(
       {
-        character: ch.name, via, backend: route.backend, voice: route.voice,
-        bytes: buf.length, lang: finalPrepared.target,
-        translated: finalPrepared.translated, note: finalPrepared.note,
+        character: ch.name, via: r.via, backend: r.backend, voice: r.voice,
+        bytes: r.buf.length, lang: r.prepared.target,
+        translated: r.prepared.translated, note: r.prepared.note,
       },
       '朗读合成成功',
     );
-    return new Response(new Uint8Array(buf), {
+    return new Response(new Uint8Array(r.buf), {
       headers: {
-        'Content-Type': mime,
-        'Content-Length': String(buf.length),
-        'X-Tts-Via': via,
-        'X-Tts-Backend': route.backend,
-        'X-Tts-Voice': route.voice,
-        'X-Tts-Lang': finalPrepared.target,
-        'X-Tts-Translated': finalPrepared.translated ? 'yes' : 'no',
-        'X-Tts-Text': encodeURIComponent(finalPrepared.text.slice(0, 200)),
+        'Content-Type': r.mime,
+        'Content-Length': String(r.buf.length),
+        'X-Tts-Via': r.via,
+        'X-Tts-Backend': r.backend,
+        'X-Tts-Voice': r.voice,
+        'X-Tts-Lang': r.prepared.target,
+        'X-Tts-Translated': r.prepared.translated ? 'yes' : 'no',
+        'X-Tts-Text': encodeURIComponent(r.prepared.text.slice(0, 200)),
         'Cache-Control': 'no-cache',
       },
     });
   } catch (e) {
-    return c.json({ error: `合成的音频格式不认识：${(e as Error).message}` }, 400);
+    return c.json({ error: (e as Error).message }, 400);
+  }
+});
+
+/**
+ * 把她的某条消息合成成语音条并**留住**。
+ *
+ * 以前「朗读」是点一次合成一次：换个消息、退出去再进来都得重跑 TTS，
+ * 而且历史里永远只有文字。QQ 的做法是语音本身就是一条消息 ——
+ * 这里也一样：合成一次落成文件，路径写进 messages.audio_path，
+ * 之后点开是同一条语音，删消息才跟着没了。
+ *
+ * 已经合过就直接返回原来的文件（?force=1 才重合成）。
+ */
+app.post('/api/messages/:id/voice', async (c) => {
+  const id = Number(c.req.param('id'));
+  const msg = Number.isFinite(id) ? store.getMessage(id) : null;
+  if (!msg) return c.json({ error: '消息不存在' }, 404);
+  if (msg.role !== 'assistant') return c.json({ error: '只给她说的话配语音' }, 400);
+  if (!msg.content.trim()) return c.json({ error: '这条没有文字可读' }, 400);
+
+  const force = c.req.query('force') === '1';
+  if (!force && msg.audioPath) {
+    const abs = path.join(UPLOAD_DIR, path.basename(msg.audioPath));
+    if (fs.existsSync(abs)) return c.json({ path: msg.audioPath, seconds: msg.audioSeconds, cached: true });
+  }
+
+  const ch = store.getCharacter(msg.characterId);
+  if (!ch) return c.json({ error: '角色不存在' }, 404);
+
+  try {
+    const lang = setting('ttsLang', 'auto');
+    const r = await renderSpeech(ch, msg.content, lang);
+    const saved = saveVoiceFile(r.buf);
+    const seconds = speechSeconds(r.buf, r.prepared.text || msg.content);
+    store.setMessageAudio(id, saved.path, seconds);
+    log.info(
+      { character: ch.name, message: id, bytes: r.buf.length, seconds, via: r.via, backend: r.backend },
+      '消息语音已留存',
+    );
+    return c.json({ path: saved.path, seconds, via: r.via, voice: r.voice, cached: false });
+  } catch (e) {
+    return c.json({ error: (e as Error).message }, 400);
   }
 });
 

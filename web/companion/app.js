@@ -271,7 +271,7 @@ function messageRow(m, ch, opts = {}) {
     ? `${tts?.label ? `${tts.label} · ` : ''}用她的声音读出来`
     : (tts?.reason || state.speechDetail?.tts?.reason || '语音朗读当前不可用');
   const speak =
-    !me && !sticker && m.content && m.id > 0
+    !me && !sticker && !m.audioPath && m.content && m.id > 0
       ? `<button class="speak-btn${canSpeak ? '' : ' off'}" data-speak="${m.id}" title="${esc(speakTitle)}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M16 9.5a4 4 0 0 1 0 5"/></svg>
           朗读
@@ -591,7 +591,7 @@ async function refreshMomentComments(id) {
   }
 }
 
-/** 用她的音色把这条读出来 */
+/** 用她的音色把这条读出来 —— 顺便把音频留在这条消息上，之后就是一条能重播的语音 */
 async function speakMessage(btn) {
   const id = Number(btn.dataset.speak);
   const m = state.messages.find((x) => x.id === id);
@@ -603,25 +603,20 @@ async function speakMessage(btn) {
     return;
   }
   btn.classList.add('on');
+  const oldHtml = btn.innerHTML;
+  btn.textContent = '合成中…';
   try {
-    const res = await fetch(`/api/characters/${state.current.id}/tts`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: m.content }),
-    });
-    if (!res.ok) {
-      const j = await res.json().catch(() => null);
-      throw new Error(j?.error || '合成失败');
-    }
-    const url = URL.createObjectURL(await res.blob());
-    const audio = new Audio(url);
-    audio.onended = () => {
-      btn.classList.remove('on');
-      URL.revokeObjectURL(url);
-    };
-    await audio.play();
+    // 合成一次就存下来：路径写回这条消息，再点就是同一条语音，不重新合成
+    const r = await api(`/api/messages/${id}/voice`, { method: 'POST' });
+    m.audioPath = r.path;
+    m.audioSeconds = r.seconds;
+    renderMessages();
+    const node = document.querySelector(`.voice-bubble[data-voice="${r.path}"]`);
+    if (node) toggleVoice(node);
+    if (!r.cached) toast('语音留在这条上了，之后点开就能重听');
   } catch (e) {
     btn.classList.remove('on');
+    btn.innerHTML = oldHtml;
     toast(e.message);
   }
 }

@@ -659,6 +659,20 @@ export class CompanionStore {
     this.db.prepare('UPDATE messages SET emotion=? WHERE id=?').run(emotion, id);
   }
 
+  getMessage(id: number): Message | null {
+    const r = this.db.prepare('SELECT * FROM messages WHERE id=?').get(id) as unknown as
+      | Record<string, unknown>
+      | undefined;
+    return r ? rowToMessage(r) : null;
+  }
+
+  /** 给她的一条消息补上语音：合成一次存成文件，之后点开就是这条语音，不再重新合成 */
+  setMessageAudio(id: number, audioPath: string, audioSeconds: number): void {
+    this.db
+      .prepare('UPDATE messages SET audio_path=?, audio_seconds=? WHERE id=?')
+      .run(audioPath, Math.max(0, audioSeconds), id);
+  }
+
   setMessageImageDesc(id: number, desc: string): void {
     this.db.prepare('UPDATE messages SET image_desc=? WHERE id=?').run(desc, id);
   }
