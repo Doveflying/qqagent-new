@@ -28,6 +28,14 @@ android {
                 storePassword props.storePassword
                 keyAlias props.keyAlias
                 keyPassword props.keyPassword
+                // 签名方案：只留 v2 + v3。
+                // AGP 在 minSdk >= 24 时本来就不给 v1（JAR 签名），我试过显式开
+                // enableV1Signing、也试过 apksigner --v1-signing-enabled true 配 --min-sdk-version 21，
+                // build-tools 36 一律不产出 v1 —— 而本应用 minSdk 就是 24，
+                // 目标设备（Android 7.0 起）全部支持 v2，v1 只对 API < 24 有意义，留着是零收益。
+                // 覆盖安装真正依赖的是：包名、versionCode、证书指纹，这三条见 build-apk.mjs 的自检。
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }

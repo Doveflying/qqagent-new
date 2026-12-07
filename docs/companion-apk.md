@@ -79,28 +79,47 @@ QQ 那种「杀不掉」靠的是厂商白名单 + 常驻前台服务 + 推送�
   `getUserMedia` 请求接到系统权限上，所以 `https://localhost` 里能拿到麦克风
   （手机网页版走 `http://192.168.x.x` 拿不到，这是浏览器的硬限制）。
 
-## 签名
+## 签名与覆盖安装
 
-- 密钥库：`android/companion-release.jks`，口令在 `android/local-signing.properties`
-  （两个都进了 `.gitignore`，别外发。换了密钥就没法覆盖安装，只能先卸载）
-- 证书：`CN=Companion`，RSA 2048，有效期 10000 天
-- 校验：`apksigner verify --print-certs release/Companion-2.3.0.apk`
+手机能不能「点一下直接更新、不卸载」，只取决于三件事，缺一条系统就会丢一句「应用未安装」：
 
-只在自家机器上装，不需要 Play 上架，所以没做 AAB、也没接 Play App Signing。
+| 条件 | 本应用 |
+|---|---|
+| 包名一致 | `app.companion.chat` |
+| versionCode 不小于已装的 | 每次构建保证递增，见下 |
+| 签名证书一致 | SHA-256 `53286b6c…`，基线记在 `android/signing-baseline.json` |
 
-## 换 Key / 换角色之后怎么更新
+- 密钥库：`android/companion-release.jks`，口令在 `android/local-signing.properties`，两者都进 `.gitignore`，别外发。
+- **备份在 `~/.companion-keys/`**（项目和仓库之外）。这个 jks 丢了就永远没法再给已安装的手机更新，只能让所有人卸载重装 —— 它比代码值钱。
+- 证书：`CN=Companion`，RSA 2048，有效期 10000 天。
+- 签名方案只用 v2 + v3：`minSdk` 是 24，目标设备（Android 7.0 起）全部支持 v2；v1 只对 Android 6 及以下有意义，build-tools 36 的 apksigner 也已经不再产出 v1（实测显式开 `--v1-signing-enabled true` 也没用）。
+- 校验：`apksigner verify -v --print-certs release/Companion-2.3.1.apk`
 
-1. 改项目根目录的 `config/providers.local.yaml`（或 `config/personas/*.yaml`）
-2. `npm run build:apk`
-3. 覆盖安装（`adb install -r` 或直接点 APK）
+`npm run build:apk` 在打包前后会自动做四件事，任一不满足直接失败，不会让你把一个「装不上去」的包发到手机：
 
-`bootstrap.json` 只在**首次启动**铺一次，所以已经装过的手机不会被覆盖配置 —— 想强制刷一遍：
-卸载重装，或在应用信息里「清除数据」。
+1. `versionCode` 若不大于 `release/` 里已有的包，自动提升（防止手误写成降级）；
+2. 核对包名；
+3. 核对签名指纹与 `signing-baseline.json`；
+4. 核对 `versionName` 与 `package.json` 一致。
+
+## 装新版本（不用卸载）
+
+1. 把新 APK 传到手机（微信文件传输、数据线、网盘都行）；
+2. 点开安装，系统显示的是「更新」而不是「安装」；
+3. 聊天记录、人设、设置、已合成的语音都在。
+
+只有三种情况真的需要先卸载：
+
+- 换了密钥库（签名变了）；
+- 改了 `applicationId`（变成另一个应用）；
+- 手机上装的还是最早那个 **debug 包**（debug 签名和 release 不同）—— 这一次卸掉之后，以后就都能覆盖了。
+
+`bootstrap.json` 只在**首次启动**铺一次，覆盖安装不会刷新配置。想强制刷一遍：清除应用数据再打开。
 
 ## 已知限制
 
 - **通知点开只是打开应用**，不会直接跳进那个会话（要做深链得加 intent extra + 前端 `#chat=` 解析）
-- 没有自动更新，新版本要手动装
+- 没有自动更新：新版本要自己把 APK 传到手机点安装（能覆盖，不用卸载）
 - 数据库是**整库读写**（sql.js 没有增量落盘），消息上万条以后每次保存会慢一点；
   真到那一天换 `@capacitor-community/sqlite` 原生插件即可，`sqlite.ts` 那层接口是照着它的签名写的
 - 应用图标是自签的，部分 ROM 会提示「未知来源」，装之前要允许

@@ -1,0 +1,6 @@
+{
+  "package": "app.companion.chat",
+  "sha256": "53286b6c9a09cbf85fb341a41ebf59d303fe56b8f95b89a2a25d612723fa094b",
+  "dn": "CN=Companion, OU=Personal, O=Companion, L=, ST=, C=CN",
+  "note": "这个指纹是覆盖安装的凭据。换了密钥库，老用户就只能卸载重装。请把这个文件和 android/companion-release.jks 一起备份。"
+}

@@ -875,3 +875,22 @@ Gradle 发行包走本地 `file:///C:/Android/gradle-8.14.3-all.zip`，`distribu
 
 实测：真 TTS 合成「在的，怎么啦？」3.1s → `voice-*.wav` 107 KB / 2.5s → 消息记录里 `audioPath` 写回 →
 再调一次 `cached:true` 不重跑 → `GET /voice/<file>` 返回 `audio/wav` 200 且带 `Accept-Ranges`。
+
+### 打包：新版本直接覆盖安装，不用卸载
+
+手机上「点安装」变成「必须先卸载」，只有三种原因：包名变了、签名变了、versionCode 比已装的小。
+以前这三条全靠人盯，现在 `scripts/build-apk.mjs` 在打包前后逐条核对，任一条不对就直接失败退出：
+
+- **版本号只认 `package.json`**：gradle 的 `versionName` / `versionCode` 由脚本同步过去；
+  `versionCode` 若不大于 `release/` 里已有的包，自动提升（防手误写成降级）。
+- **签名基线**：新增 `android/signing-baseline.json`（只含证书 SHA-256，不是密钥），
+  每次构建核对；万一哪天密钥库换了，会在构建时当场报错，而不是等手机上装不上才发现。
+- **包名校对**：`app.companion.chat`。
+- **签名方案**：v2 + v3。`minSdk` 是 24，Android 7.0 起全部认 v2；v1 只对 Android 6 及以下有意义，
+  而 build-tools 36 的 apksigner 已经不再产出 v1（实测显式 `--v1-signing-enabled true`
+  配 `--min-sdk-version 21` 也无效），所以不折腾。
+- **密钥库备份到 `~/.companion-keys/`**（项目和仓库之外）。这个 jks 丢了，就再也无法给
+  已安装的手机更新，只能让所有人卸载重装 —— 文档里写清楚了。
+
+实测：`Companion-2.3.0.apk`（230）与 `Companion-2.3.1.apk`（231）包名相同、
+证书 SHA-256 同为 `53286b6c…`、zip 对齐正常 —— 系统会把 2.3.1 识别成 2.3.0 的更新。
