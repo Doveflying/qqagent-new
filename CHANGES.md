@@ -894,3 +894,18 @@ Gradle 发行包走本地 `file:///C:/Android/gradle-8.14.3-all.zip`，`distribu
 
 实测：`Companion-2.3.0.apk`（230）与 `Companion-2.3.1.apk`（231）包名相同、
 证书 SHA-256 同为 `53286b6c…`、zip 对齐正常 —— 系统会把 2.3.1 识别成 2.3.0 的更新。
+
+### 2.3.2：App 里语音、头像、图片都不再是空白
+
+同一个根因：`<audio src>`、`<img src>`、`background-image:url()` 都是 **WebView 自己发的请求**，
+而桥接层只劫持了 `window.fetch`。这些请求打到 Capacitor 的静态服务上，而 `/voice`、`/uploads`、
+`/runtime` 的文件都在内存后端里，静态目录没有 —— 一律 404。表现就是「点了没声音」、
+头像空白、图片裂开。
+
+- **语音**：`playVoice()` 改成先 `fetch()` 取字节 → `URL.createObjectURL` → `Audio`。
+  同一条的 blob 地址按路径缓存，第二次点不再请求；暂停/继续行为不变。
+- **头像与图片**：新增 `hydrateAssets()`，用 MutationObserver 在每次重画后把本站的
+  `/uploads/`、`/runtime/` 资源换成 blob URL。只认同源，外链头像不碰。
+- 两处缓存都按完整路径存，同一张图/同一条语音只取一次。
+
+通用结论：凡是绕过 `fetch` 的资源引用（audio/img/background-image/font），在 App 里都要自己转一转。

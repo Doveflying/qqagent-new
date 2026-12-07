@@ -438,6 +438,71 @@ function messagesHtml() {
   return html;
 }
 
+// ==================== 后端资源 blob 化 ====================
+/**
+ * 头像（background-image）、消息图片（img src）指向 /uploads/ 或 /runtime/。
+ * 和语音是同一个坑：这些请求由 WebView 自己发出，绕过 window.fetch 的劫持，
+ * 在 App 里打到 Capacitor 的静态服务上 → 404 → 头像空白、图片裂开。
+ *
+ * 统一 fetch 成 blob 再换上去。Blob URL 按路径缓存，同一张只取一次。
+ * 用 MutationObserver 自动处理：界面每次重画都会产生新的 img，不用到处埋调用。
+ */
+const assetBlobUrls = new Map();
+const BACKEND_ASSET = /^\/(uploads|runtime)\//;
+
+async function backendBlob(path) {
+  const url = path.startsWith('/') ? path : `/${path}`;
+  if (assetBlobUrls.has(url)) return assetBlobUrls.get(url);
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    if (!blob.size) return null;
+    const b = URL.createObjectURL(blob);
+    assetBlobUrls.set(url, b);
+    return b;
+  } catch {
+    return null;
+  }
+}
+
+async function hydrateAssets() {
+  const pathOf = (raw) => {
+    try {
+      const u = new URL(raw, location.href);
+      // 只处理本站资源；外链头像（http://别的域名/uploads/...）不能往本地后端拉
+      return u.origin === location.origin ? u.pathname : '';
+    } catch {
+      return '';
+    }
+  };
+  const jobs = [];
+  for (const el of $$('img[src]')) {
+    const p = pathOf(el.getAttribute('src') || '');
+    if (!BACKEND_ASSET.test(p)) continue; // 已经是 blob: 或 www 里的静态图，跳过
+    jobs.push(backendBlob(p).then((b) => b && (el.src = b)));
+  }
+  for (const el of $$('[style*="background-image"]')) {
+    const m = (el.style.backgroundImage || '').match(/url\(["']?([^"')]+)["']?\)/);
+    if (!m) continue;
+    const p = pathOf(m[1]);
+    if (!BACKEND_ASSET.test(p)) continue;
+    jobs.push(backendBlob(p).then((b) => b && (el.style.backgroundImage = `url('${b}')`)));
+  }
+  if (jobs.length) await Promise.allSettled(jobs);
+}
+
+let assetHydrateTimer = 0;
+const startAssetHydration = () => {
+  new MutationObserver(() => {
+    clearTimeout(assetHydrateTimer);
+    assetHydrateTimer = setTimeout(() => void hydrateAssets(), 80);
+  }).observe(document.body, { childList: true, subtree: true });
+  void hydrateAssets();
+};
+if (document.body) startAssetHydration();
+else document.addEventListener('DOMContentLoaded', startAssetHydration);
+
 function renderMessages() {
   const box = $('#msgs');
   box.innerHTML = messagesHtml();
@@ -833,7 +898,10 @@ async function autoVoiceLatest() {
   }
 }
 
-function playVoice(path, node) {
+/** 语音文件的 blob 地址缓存：同一条语音第二次点不再走一遍 fetch */
+const voiceBlobUrls = new Map();
+
+async function playVoice(path, node) {
   // 同一条再点一下 = 暂停 / 继续，和 QQ 一致
   if (currentBtn === node && currentAudio) {
     if (currentAudio.paused) void currentAudio.play().catch(() => {});
@@ -844,18 +912,38 @@ function playVoice(path, node) {
   stopAudio();
   currentBtn = node;
   node.classList.add('playing');
-  const audio = new Audio(url);
-  currentAudio = audio;
-  audio.onended = () => {
+
+  try {
+    // 必须走 fetch，不能用 new Audio('/voice/x.wav')。
+    // <audio src> 是 WebView 自己发的请求，绕过了 window.fetch 的劫持，
+    // 在 App 里会打到 Capacitor 的静态服务上 —— 那个目录里没有语音文件，直接 404，
+    // 表现就是「点了没声音」。fetch 才会被桥接到内存里的后端。
+    let blobUrl = voiceBlobUrls.get(url);
+    if (!blobUrl) {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`取语音失败（${res.status}）`);
+      const blob = await res.blob();
+      if (!blob.size) throw new Error('语音是空的');
+      blobUrl = URL.createObjectURL(blob);
+      voiceBlobUrls.set(url, blobUrl);
+    }
+    const audio = new Audio(blobUrl);
+    currentAudio = audio;
+    audio.onended = () => {
+      node.classList.remove('playing');
+      if (currentBtn === node) currentBtn = null;
+    };
+    audio.onerror = () => {
+      node.classList.remove('playing');
+      if (currentBtn === node) currentBtn = null;
+      toast('这条语音放不出来');
+    };
+    await audio.play();
+  } catch (e) {
     node.classList.remove('playing');
     if (currentBtn === node) currentBtn = null;
-  };
-  audio.onerror = () => {
-    node.classList.remove('playing');
-    if (currentBtn === node) currentBtn = null;
-    toast('这条语音放不出来');
-  };
-  void audio.play().catch((e) => toast(`放不出来：${e.message}`));
+    toast(`放不出来：${e.message}`, 3000);
+  }
 }
 
 // ==================== 资料卡 ====================
