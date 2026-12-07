@@ -270,6 +270,15 @@ function switchTab(tab, opts = {}) {
 
 // ==================== 会话列表 ====================
 
+/** 好友列表底部那行「添加人设」：新增入口放在列表里，比只藏在右上角 + 好找 */
+function addPersonaRow() {
+  return `<div class="list-foot" data-addpersona>
+      <span class="list-foot-plus">＋</span>
+      <span>添加人设</span>
+      <span class="list-foot-hint">AI 也能代笔</span>
+    </div>`;
+}
+
 function renderChats() {
   const box = $('#chatList');
   const q = ($('#searchInput').value || '').trim().toLowerCase();
@@ -282,15 +291,19 @@ function renderChats() {
 
   $('#tabDotChats').hidden = state.unreadTotal <= 0;
 
+  const foot = addPersonaRow();
+
   if (!items.length) {
-    box.innerHTML = state.chars.length
-      ? '<div class="empty">没有匹配的好友</div>'
-      : '<div class="empty"><b>还没有好友</b>点右上角 + 新建一个人设</div>';
+    box.innerHTML =
+      (state.chars.length
+        ? '<div class="empty">没有匹配的好友</div>'
+        : '<div class="empty"><b>还没有好友</b>点下面的「＋ 添加人设」自己写一个，或从人设库挑现成的</div>') + foot;
     return;
   }
 
-  box.innerHTML = items
-    .map((c) => {
+  box.innerHTML =
+    items
+      .map((c) => {
       const preview = (c.lastMessage || c.signature || '还没聊过').replace(/\s+/g, ' ');
       return `<div class="item${c.pinned ? ' pinned' : ''}" data-chat="${esc(c.id)}">
         ${avatarHtml(c)}
@@ -306,7 +319,7 @@ function renderChats() {
         </div>
       </div>`;
     })
-    .join('');
+      .join('') + foot;
 }
 
 function renderContacts() {
@@ -315,7 +328,7 @@ function renderContacts() {
   let items = [...state.chars].sort((a, b) => a.name.localeCompare(b.name, 'zh'));
   if (q) items = items.filter((c) => `${c.name}${c.signature || ''}`.toLowerCase().includes(q));
   if (!items.length) {
-    box.innerHTML = '<div class="empty">没有匹配的联系人</div>';
+    box.innerHTML = '<div class="empty">没有匹配的联系人</div>' + addPersonaRow();
     return;
   }
   box.innerHTML =
@@ -330,7 +343,8 @@ function renderContacts() {
           </div>
         </div>`,
       )
-      .join('');
+      .join('') +
+    addPersonaRow();
 }
 
 // ==================== 聊天页 ====================
@@ -1023,17 +1037,20 @@ function openEditPersona(id) {
   const hasRawBlock = !!raw || !!stash;
 
   openSheet(
-    `<div class="sheet-head">
+    `     <div class="sheet-head">
        <button data-back>‹ 资料</button>
        <span style="flex:1;text-align:center">编辑人设</span>
-       <button data-close>取消</button>
+       <button data-act="save">保存</button>
      </div>
 
      <div class="profile-top" style="padding:10px 4px 6px;align-items:center">
-       ${avatarHtml(ch)}
+       <div class="avatar-wrap" data-act="epAvatar" role="button" aria-label="换头像">
+         ${avatarHtml(ch)}
+         <span class="avatar-edit">换</span>
+       </div>
        <div style="flex:1;min-width:0">
          <input id="epName" class="edit-name" maxlength="20" value="${esc(ch.name)}" placeholder="她的名字" autocomplete="off" />
-         <div class="field-hint" style="padding:5px 0 0">名字和头像都会显示在会话列表里</div>
+         <div class="field-hint" style="padding:5px 0 0">点头像换一张</div>
        </div>
      </div>
 
@@ -1057,6 +1074,20 @@ function openEditPersona(id) {
        <label>经历</label>
        <textarea id="epBackground" rows="4" placeholder="她的来路、习惯、小秘密。prompt 里这段会作为「经历」交给她">${esc(ch.background)}</textarea>
      </div>
+
+     <details class="edit-details" id="epAi">
+       <summary>✨ 让 AI 重写这份人设卡</summary>
+       <div class="field-hint" style="padding:2px 0 6px">说一句你想要的样子，她把上面几格重写一遍。名字和头像不动，改完点保存才生效。${
+         hasRawBlock ? '她眼下按下面的「设定全文」说话，AI 改的字段要等设定全文清空后才起作用。' : ''
+       }</div>
+       <div class="field-block" style="padding-left:0;padding-right:0">
+         <textarea id="epAsk" rows="2" placeholder="比如 更冷淡一点，句子短，嘴上不饶人但会记住我说过的话"></textarea>
+       </div>
+       <div class="gen-row" style="padding:8px 0 0">
+         <button class="avatar-pick" data-act="regen">✨ 重写</button>
+         <span class="field-hint" id="epGenHint" style="padding:0">不满意就再写一次</span>
+       </div>
+     </details>
 
      ${
        hasRawBlock
@@ -1087,7 +1118,53 @@ function openEditPersona(id) {
   );
 
   $('[data-back]').onclick = () => openProfile(ch.id);
-  const saveBtn = $('[data-act="save"]');
+  const saveBtns = $$('[data-act="save"]');
+  const paintSaving = (on) =>
+    saveBtns.forEach((b) => {
+      b.disabled = on;
+      b.textContent = on ? '保存中…' : '保存';
+    });
+
+  // 头像直接点：换完还停在这一页，别把人一竿子支回资料卡
+  $('[data-act="epAvatar"]').onclick = () => void changeAvatar(ch.id, { from: 'edit' });
+
+  // 让 AI 重写整份人设卡：只覆盖「内容」类字段，名字、年龄、头像这些是她的身份，不跟着变
+  const regenBtn = $('[data-act="regen"]');
+  const regenHint = $('#epGenHint');
+  regenBtn.onclick = async () => {
+    const description = $('#epAsk').value.trim();
+    if (!description) {
+      toast('先写一句你想要的样子');
+      $('#epAsk').focus();
+      return;
+    }
+    regenBtn.disabled = true;
+    regenBtn.textContent = '重写中…';
+    regenHint.textContent = '正在重写她的说话方式和经历，大概几秒';
+    try {
+      const r = await api('/api/characters/generate', {
+        method: 'POST',
+        body: JSON.stringify({ description, name: $('#epName').value.trim() || ch.name }),
+      });
+      const d = r?.draft || {};
+      if (d.identity) $('#epIdentity').value = d.identity;
+      if (d.speakingStyle) $('#epStyle').value = d.speakingStyle;
+      if (Array.isArray(d.traits) && d.traits.length) $('#epTraits').value = d.traits.join('，');
+      if (d.relation) $('#epRelation').value = d.relation;
+      if (d.callMe) $('#epCallMe').value = d.callMe;
+      if (d.signature) $('#epSignature').value = d.signature;
+      if (d.opening) $('#epOpening').value = d.opening;
+      if (d.background) $('#epBackground').value = d.background;
+      regenHint.textContent = '写好了，看一眼再保存';
+      toast('人设卡重写好了，记得点保存', 3200);
+    } catch (e) {
+      regenHint.textContent = '没写成，再试一次';
+      toast(e.message, 3600);
+    } finally {
+      regenBtn.disabled = false;
+      regenBtn.textContent = '✨ 重写';
+    }
+  };
 
   if (hasRawBlock) {
     const rawEl = $('#epRaw');
@@ -1126,7 +1203,7 @@ function openEditPersona(id) {
     syncRawTools();
   }
 
-  saveBtn.onclick = async () => {
+  saveBtns.forEach((b) => (b.onclick = async () => {
     const name = $('#epName').value.trim();
     if (!name) {
       toast('名字不能空');
@@ -1152,8 +1229,7 @@ function openEditPersona(id) {
     const nextRaw = hasRawBlock ? $('#epRaw').value.trim() : null;
     if (hasRawBlock) payload.rawSystemPrompt = nextRaw;
 
-    saveBtn.disabled = true;
-    saveBtn.textContent = '保存中…';
+    paintSaving(true);
     try {
       await api(`/api/characters/${ch.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
       // 原稿的去留：没动过就删掉备份；被清空或整段换掉就留一份，下次进来还能捡回来
@@ -1169,10 +1245,9 @@ function openEditPersona(id) {
       toast('改好了');
     } catch (e) {
       toast(e.message);
-      saveBtn.disabled = false;
-      saveBtn.textContent = '保存';
+      paintSaving(false);
     }
-  };
+  }));
 
   $('[data-act="del"]').onclick = () => {
     openSheet(`<div class="sheet-head"><span>删除好友</span><button data-close>取消</button></div>
@@ -1265,8 +1340,8 @@ async function uploadAvatarData(dataUrl) {
   return r.path;
 }
 
-/** 给已经存在的角色换头像：相册选图 → 上传 → 写回角色 */
-async function changeAvatar(id) {
+/** 给已经存在的角色换头像：相册选图 → 上传 → 写回角色。from='edit' 时换完留在编辑页 */
+async function changeAvatar(id, opts = {}) {
   let dataUrl;
   try {
     dataUrl = await pickSquareImage();
@@ -1285,7 +1360,8 @@ async function changeAvatar(id) {
     renderChats();
     renderContacts();
     if (state.chatOpen && state.current?.id === id) renderChatHeader();
-    openProfile(id);
+    if (opts.from === 'edit') openEditPersona(id);
+    else openProfile(id);
     toast('头像换了');
   } catch (e) {
     toast(e.message);
@@ -1337,23 +1413,14 @@ function openNewPersona() {
     `     <div class="sheet-head">
        <button data-back>‹ 人设</button>
        <span style="flex:1;text-align:center">新人设</span>
-       <button data-close>取消</button>
+       <button data-act="save">保存</button>
      </div>
 
-     <div class="field-block">
-       <label>一句话描述，AI 帮你写</label>
-       <textarea id="npAsk" rows="2" placeholder="一个总在深夜写歌的贝斯手，说话很冲但会照顾人"></textarea>
-     </div>
-     <div class="gen-row">
-       <button class="avatar-pick" data-act="gen">✨ 让 AI 写人设</button>
-       <span class="field-hint" id="npGenHint" style="padding:0">会写完名字、身份、说话方式、经历和第一句</span>
-     </div>
-
-     <div class="profile-top" style="padding:10px 4px 2px">
+     <div class="profile-top" style="padding:10px 4px 6px">
        <div class="avatar" id="npAvatar" style="width:58px;height:58px;border-radius:15px;font-size:23px;background-color:var(--bg-hover);color:var(--text-3)">?</div>
        <div>
          <button class="avatar-pick" data-act="pick">从相册选一张</button>
-         <div class="field-hint" style="padding:5px 0 0">不选就用她名字的首字（或者 AI 挑的那个表情）</div>
+         <div class="field-hint" style="padding:5px 0 0">不选就用她名字的首字</div>
        </div>
      </div>
      <div class="field-row"><label>名字</label><input id="npName" maxlength="20" placeholder="非填不可" autocomplete="off" /></div>
@@ -1376,14 +1443,27 @@ function openNewPersona() {
        </div>
      </details>
 
-     <div class="field-hint">只有名字必填。上面每一格都能改，AI 写的也一样；改完点保存才会落库。</div>
+     <details class="edit-details" id="npAi">
+       <summary>✨ 懒得一格一格填？让她替你把剩下的写好</summary>
+       <div class="field-block">
+         <label>一句话描述你想要的角色</label>
+         <textarea id="npAsk" rows="2" placeholder="一个总在深夜写歌的贝斯手，说话很冲但会照顾人"></textarea>
+       </div>
+       <div class="gen-row">
+         <button class="avatar-pick" data-act="gen">✨ 让 AI 写人设</button>
+         <span class="field-hint" id="npGenHint" style="padding:0">会写完名字、身份、说话方式、经历和第一句</span>
+       </div>
+       <div class="field-hint">写完落在上面那些格子里，能接着改；已经填过的不动。</div>
+     </details>
+
+     <div class="field-hint">只有名字必填，其余都可以空着。上面每一格都能改，AI 写的也一样；改完点保存才会落库。</div>
      <div class="sheet-actions">
        <button class="primary" data-act="save">保存</button>
        <button data-close>取消</button>
      </div>`,
   );
   const nameEl = $('#npName');
-  const saveBtn = $('[data-act="save"]');
+  const saveBtns = $$('[data-act="save"]');
   const avatarEl = $('#npAvatar');
   const genBtn = $('[data-act="gen"]');
   const genHint = $('#npGenHint');
@@ -1415,7 +1495,6 @@ function openNewPersona() {
       if (e?.message !== '没有选图片') toast(e.message);
     }
   };
-  nameEl.focus();
 
   // 一句话 → 整份人设。名字里已经填了东西的话，把它当提示传过去，别让 AI 另起一个名字。
   genBtn.onclick = async () => {
@@ -1458,15 +1537,21 @@ function openNewPersona() {
     }
   };
 
-  saveBtn.onclick = async () => {
+  const paintSaving = (on) => {
+    saveBtns.forEach((b) => {
+      b.disabled = on;
+      b.textContent = on ? '保存中…' : '保存';
+    });
+  };
+
+  saveBtns.forEach((b) => (b.onclick = async () => {
     const name = nameEl.value.trim();
     if (!name) {
       toast('先给她起个名字');
       nameEl.focus();
       return;
     }
-    saveBtn.disabled = true;
-    saveBtn.textContent = '保存中…';
+    paintSaving(true);
     const traits = $('#npTraits')
       .value.split(/[,，、]/)
       .map((s) => s.trim())
@@ -1517,10 +1602,9 @@ function openNewPersona() {
       toast(`已添加 ${ch.name} · 资料里能继续补设定`, 2600);
     } catch (e) {
       toast(e.message);
-      saveBtn.disabled = false;
-      saveBtn.textContent = '保存';
+      paintSaving(false);
     }
-  };
+  }));
 }
 
 // ==================== 人设库 ====================
@@ -1941,10 +2025,12 @@ $('#searchContact').addEventListener('input', renderContacts);
 $$('.tab').forEach((b) => (b.onclick = () => switchTab(b.dataset.tab)));
 
 $('#chatList').addEventListener('click', (e) => {
+  if (e.target.closest('[data-addpersona]')) return void openNewPersona();
   const item = e.target.closest('[data-chat]');
   if (item) void openChat(item.dataset.chat);
 });
 $('#contactList').addEventListener('click', (e) => {
+  if (e.target.closest('[data-addpersona]')) return void openNewPersona();
   const item = e.target.closest('[data-profile]');
   if (item) openProfile(item.dataset.profile);
 });

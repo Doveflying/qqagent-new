@@ -183,6 +183,19 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
 }
 .avatar.emoji { font-size: 24px; }
 
+/* 编辑页头像：点一下就能换，右下角一个小「换」字当提示 */
+.avatar-wrap { position: relative; flex: none; }
+.avatar-wrap:active { opacity: .82; }
+.avatar-edit {
+  position: absolute; right: -5px; bottom: -5px;
+  min-width: 19px; height: 19px; padding: 0 5px;
+  border-radius: 10px;
+  background: var(--blue); color: #fff;
+  font-size: 10px; line-height: 19px; text-align: center;
+  box-shadow: 0 0 0 2px var(--bg);
+  pointer-events: none;
+}
+
 .item-main { flex: 1; min-width: 0; }
 .item-top { display: flex; align-items: baseline; gap: 8px; }
 .item-name {
@@ -217,6 +230,22 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
   font-size: 13px; line-height: 1.9;
 }
 .empty b { display: block; font-size: 15px; color: var(--text-2); margin-bottom: 4px; }
+
+/* 列表底部的新增行：跟条目同宽，一眼能看出是「加一个人」 */
+.list-foot {
+  display: flex; align-items: center; gap: 9px;
+  padding: 15px 14px;
+  font-size: 15px; color: var(--blue);
+}
+.list-foot:active { background: var(--bg-hover); }
+.list-foot-plus {
+  flex: none;
+  width: 26px; height: 26px; border-radius: 8px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 17px; line-height: 1;
+  background: var(--bg-card);
+}
+.list-foot-hint { margin-left: auto; font-size: 11px; color: var(--text-3); }
 
 /* ==================== 聊天页 ==================== */
 
@@ -654,7 +683,8 @@ body[data-bubble="outline"] .row.me .bubble {
 .gen-row .field-hint { flex: 1; min-width: 140px; }
 .gen-row .avatar-pick:disabled { opacity: .55; }
 /* 折叠区里的字段按正常字号，别跟着「设定全文」一起缩小 */
-#npMore .field-row, #npMore .field-block { padding-left: 0; padding-right: 0; }
+#npMore .field-row, #npMore .field-block,
+#npAi .field-row, #npAi .field-block { padding-left: 0; padding-right: 0; }
 #npMore textarea { font-size: 15px; line-height: 1.65; }
 
 /* ==================== 提示 ==================== */
