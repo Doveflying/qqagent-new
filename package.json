@@ -1,6 +1,6 @@
 {
   "name": "qq-agent",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "private": true,
   "type": "module",
   "description": "可接入任意 AI API 的 QQ 智能体（snowluma / OneBot v11），含人格、分层记忆、情绪提取与上下文压缩",

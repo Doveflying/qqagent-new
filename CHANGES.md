@@ -846,3 +846,32 @@ Gradle 发行包走本地 `file:///C:/Android/gradle-8.14.3-all.zip`，`distribu
 - `dumpsys activity services` 显示 `isForeground=true foregroundId=4101`；通知栏两条（消息 + 「在陪着你」）
 - `force-stop` 后再启动，安达樱的 3 条消息还在（整库落盘有效）
 - 空间页可见「8 分钟前」的新动态 —— 调度器在 App 内跑起来了
+
+### 2.3.1：她的语音会留在消息上，不再是「点一次合成一次」
+
+**问题**：以前「朗读」只是把文字临时合成成音频播一遍——`/api/characters/:id/tts` 返回 blob、
+`new Audio()` 放完就丢，`audioCache` 只在内存里。退出再进来又要重跑一次 TTS，
+历史里永远只剩文字；而**她自己**说的话压根没有语音，只有用户录的那条才有。
+
+**现在的做法**（QQ 的语音消息本来就是消息的一部分）：
+
+- 新接口 `POST /api/messages/:id/voice`：把这条消息的文字合成一次，**落盘**到
+  `runtime/companion/uploads/voice-*.wav`，路径与秒数写回 `messages.audio_path` / `audio_seconds`。
+  再调一次直接返回原文件（`cached:true`），`?force=1` 才重合成。
+- 点「朗读」→ 合成 → 这条消息**就地换成语音条**并开始播放；之后点开就是同一条语音，不重新合成。
+- 设置里新增「她的回复发语音」，只有两种：**点「朗读」才生成（默认）** / **每条回复都自动生成**。
+  默认手动是有意的——没必要每句都跑一次 TTS，慢也费钱；自动档只处理刚产生的那一条，
+  历史里没语音的老消息不会排队补合成。
+- 不管哪一档，合成过的语音都只做一次：留在那条消息上，点开重听，退出再进来还在。
+- 语音条按 QQ 的样子做：宽度随时长变（78 + 6×秒，上限 206px）、显示秒数、
+  播放时气泡变色 + 喇叭呼吸动画、再点一下暂停/继续；文字默认收起，下面一行「转文字」。
+- 自己发的语音仍保留转写文字（方便确认 ASR 认对没有）。
+- 秒数从 WAV 头里算：`fmt` 的 byteRate + `data` 长度。**坑**：流式合成的 WAV 会把
+  `data` 大小写成 `0xFFFFFF00` 这种占位值，不夹到文件长度就会算出八万多秒。
+
+改到的文件：`src/companion/store.ts`（`getMessage` / `setMessageAudio`）、
+`src/companion/server.ts`（`renderSpeech` 抽出复用、`/api/messages/:id/voice`、`speechSeconds`）、
+`web/mobile/app.js` `style.css`、`web/companion/app.js`（电脑端朗读同样改成留档）。
+
+实测：真 TTS 合成「在的，怎么啦？」3.1s → `voice-*.wav` 107 KB / 2.5s → 消息记录里 `audioPath` 写回 →
+再调一次 `cached:true` 不重跑 → `GET /voice/<file>` 返回 `audio/wav` 200 且带 `Accept-Ranges`。
